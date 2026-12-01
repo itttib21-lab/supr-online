@@ -1,0 +1,79 @@
+# Testing
+
+The network/sync core is verified headless — no game required. A local Lua 5.4 +
+LuaSocket toolchain is built into `.toolchain/` (git-ignored).
+
+## Quick start
+
+```bash
+make toolchain     # build Lua 5.4 + LuaSocket (Linux/macOS; needs gcc, make, curl)
+make test          # unit + loopback integration  (25 tests)
+make test-tcp      # real TCP + companion bridge   (3 tests)
+make test-all      # everything                    (28 tests)
+make sim           # scripted 5-player co-op demo over real TCP
+```
+
+Or run directly:
+```bash
+.toolchain/lua-5.4.6/lua tests/run.lua            # unit + loopback
+.toolchain/lua-5.4.6/lua tests/run_tcp.lua        # real TCP + bridge
+.toolchain/lua-5.4.6/lua tests/run.lua world      # filter by name
+```
+
+## What each suite covers
+
+### `tests/run.lua` (no sockets)
+- `test_protocol.lua` — framing, UTF-8, partial chunks, multi-frame drain,
+  oversize/bad-frame rejection.
+- `test_world.lua` — set/patch/remove, seq bumps, no-op suppression, deltas,
+  tombstones, snapshot→delta convergence, idempotent stale deltas.
+- `test_progression.lua` — flag OR, gset union, PN-counter pooling + commutativity
+  + idempotence, LWW tie-breaking, per-node op attribution.
+- `test_avatar.lua` — interpolation, clamping, bounded extrapolation,
+  shortest-path yaw, out-of-order rejection.
+- `test_integration.lua` — host + 3 clients over the in-memory loopback bus:
+  concurrent + conflicting edits, late joiner, pooled progression, avatar
+  replication, disconnect despawn.
+
+### `tests/run_tcp.lua` (real sockets + files)
+- `test_tcp.lua` — host + 3 clients + late joiner over **real TCP loopback**;
+  a **2000-entity** snapshot reassembled across read boundaries + 500-entity
+  delta convergence.
+- `test_bridge.lua` — the **full companion-bridge chain**: mod-side
+  `BridgeAdapter` (mock UE4) ↔ **real file mailbox** ↔ bridge engine ↔ **real TCP**
+  ↔ peer bridge. Asserts convergence both directions (host→client and
+  client→host), coin pooling, and removals.
+
+## Test architecture
+
+The engine talks only to the `GameAdapter` interface, so tests inject
+`game/mock_adapter.lua` (a simulated world + controllable clock). The loopback
+transport (`net/loopback.lua`) delivers messages instantly for deterministic unit
+tests; the TCP tests use the real `TcpTransport` with `socket.sleep` to let bytes
+flow. The bridge test exercises the real `util/ipc.lua` files on disk.
+
+## Simulator / demo
+
+`tools/sim.lua` runs a real TCP host + Alice/Bob/Cara + late-joining Dan, drives a
+scripted session (open doors, collect coins, pool progress, flip switches), and
+prints PASS/FAIL convergence at each step. Great for a quick sanity check or a
+live demo.
+
+## CI
+
+`.github/workflows/ci.yml` runs `make test-all` on Linux for every push/PR, and
+builds the Windows bridge runtime as a release artifact.
+
+## Adding tests
+
+Use the tiny harness (`tests/harness.lua`):
+```lua
+local H = require("harness")
+H.test("my case", function()
+  H.eq(actual, expected)
+  H.ok(cond, "message")
+  H.near(a, b, 1e-6)
+end)
+return H
+```
+Register the file in `tests/run.lua` (or `run_tcp.lua` if it needs sockets/files).

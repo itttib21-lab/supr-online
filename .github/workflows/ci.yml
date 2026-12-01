@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Tests (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build deps
+        run: sudo apt-get update && sudo apt-get install -y build-essential curl
+      - name: Build toolchain
+        run: make toolchain
+      - name: Run all tests
+        run: make test-all
+      - name: Run simulator demo
+        run: make sim
+
+  windows-runtime:
+    name: Bridge runtime (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Build bridge runtime
+        shell: pwsh
+        run: ./tools/build_bridge_windows.ps1
+      - name: Verify runtime
+        shell: pwsh
+        run: |
+          $env:LUA_CPATH = "bridge/runtime/?.dll"
+          $env:LUA_PATH = "mod/SupralandOnline/Scripts/vendor/?.lua"
+          bridge/runtime/lua.exe -e "local s=require('socket'); print('LuaSocket ' .. s._VERSION)"
+      - name: Package runtime
+        shell: pwsh
+        run: Compress-Archive -Path bridge/runtime/* -DestinationPath bridge-runtime-win64.zip
+      - name: Upload runtime artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bridge-runtime-win64
+          path: bridge-runtime-win64.zip
+
+  package:
+    name: Package mod
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build release zip
+        run: bash tools/package.sh
+      - name: Upload mod artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SupralandOnline-mod
+          path: release/*.zip

@@ -1,0 +1,18 @@
+# Local build toolchain (Lua + LuaSocket sources/binaries built for testing)
+.toolchain/
+# Release artifacts
+/release/
+*.zip
+# Bridge runtime binaries (built per-platform; shipped via Releases/CI)
+bridge/runtime/
+# Runtime IPC scratch files
+mod/SupralandOnline/ipc/
+ipc/
+*.jsonl
+*.jsonl.ack
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+*.swp
+__pycache__/
+*.pyc

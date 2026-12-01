@@ -1,0 +1,108 @@
+# Architecture
+
+## Design goals
+
+1. Add co-op to a single-player UE4 game **without game source**.
+2. Work over a **Radmin VPN** virtual LAN with **no port forwarding / relay**.
+3. Keep the hard part — distributed state sync — **fully testable headless**.
+4. Require **no C++ compilation** from end users.
+
+## Layers
+
+```
+┌─────────────────────────── Supraland (UE4SS Lua) ───────────────────────────┐
+│ main.lua ── ui/menu.lua (console + keybinds)                                  │
+│     │                                                                        │
+│     ▼                                                                        │
+│ game/bridge_adapter.lua ── game/supraland_adapter.lua ── game/ue.lua (UE4SS)  │
+│     │  (reads/writes UE4 actors; detects local changes as intents)            │
+└─────┼────────────────────────────────────────────────────────────────────────┘
+      │  file mailbox (util/ipc.lua): up_state/up_events ▲▼ down_cmds/down_state
+┌─────┼─────────────────────────── Bridge (standalone Lua) ────────────────────┐
+│ bridge/bridge.lua ── bridge/file_ipc_adapter.lua                              │
+│     │                                                                        │
+│     ▼                                                                        │
+│ sync/replication.lua  (host/client engine)                                   │
+│   ├── sync/world.lua        entities, revisions, snapshot + delta            │
+│   ├── sync/progression.lua  CRDT: flags / gset / PN-counter / LWW            │
+│   └── sync/avatar.lua       transform interpolation                          │
+│     │                                                                        │
+│     ▼                                                                        │
+│ net/transport.lua (TcpTransport) ── net/protocol.lua (framed JSON)           │
+└─────┼────────────────────────────────────────────────────────────────────────┘
+      │  TCP over Radmin VPN (26.x.x.x)
+      ▼
+   other players' bridges
+```
+
+The `sync/` + `net/` stack depends only on a **`GameAdapter` interface**
+(`game/adapter.lua`). Two implementations exist:
+- `game/mock_adapter.lua` — simulated world for tests.
+- `bridge/file_ipc_adapter.lua` — feeds the engine from the file mailbox.
+
+This seam is what lets the entire engine run headless and be verified without the
+game.
+
+## Why a companion bridge?
+
+UE4SS links Lua **statically** and does **not** export the `lua_*` C API
+(verified in RE-UE4SS `deps/first/LuaRaw/xmake.lua`: `set_kind("static")`, no
+`LUA_BUILD_AS_DLL`). An external LuaSocket C DLL therefore cannot resolve its
+`lua_*` imports inside the game, so `require("socket")` fails in UE4SS.
+
+Rather than ship a C++ mod that users must compile, we run the **same tested Lua
+engine** in a standalone Lua process (where LuaSocket loads normally) and bridge
+it to the game over a **local file mailbox** (pure-Lua `io`, no C module). The
+in-game mod keeps the real UE4 adapter; the bridge owns the network.
+
+Trade-off: a companion process + ~1 frame of IPC latency. For LAN co-op with
+interpolation this is negligible. A single-process **C++ UE4SS transport mod** is
+provided as an advanced alternative under [`cppmod/`](../cppmod/).
+
+## Host-authoritative model
+
+- **World & progression:** the host is the single source of truth. Clients send
+  *intents* (`set_entity`, `patch_entity`, `remove_entity`, `progress`, `event`).
+  The host validates, applies, bumps a monotonic `seq`, and broadcasts deltas.
+  New joiners get a full **snapshot**, then deltas. TCP guarantees ordering, so
+  deltas apply cleanly; stale/duplicate seqs are ignored (idempotent).
+- **Movement:** owner-authoritative. Each peer samples its own transform at
+  `avatar_hz` and the host relays it; remotes render at `now - interp_delay` with
+  interpolation + bounded extrapolation (`sync/avatar.lua`).
+- **Progression:** a state-based **CRDT** (`sync/progression.lua`) so concurrent
+  edits merge deterministically — see [PROGRESSION.md](PROGRESSION.md).
+
+## World change detection (no per-Blueprint hooks)
+
+Instead of hooking every interaction Blueprint (names vary by version), the
+Supraland adapter **registers actors by class pattern** (`game/bindings.lua`) and
+**polls their replicated properties** each tick. Local changes become intents;
+replicated changes are written back. **Echo suppression**: applying a remote
+change updates the actor's last-synced props so it is never re-emitted as a new
+intent. Level-placed actors share stable object paths across players loading the
+same map, which makes them natural network IDs.
+
+## File mailbox protocol (`util/ipc.lua`)
+
+- **Snapshot** files (`up_state.json`, `down_state.json`): one JSON document,
+  rewritten atomically (latest-wins). High-rate state: transform, avatars,
+  progression, status.
+- **Mailbox** files (`up_events.jsonl`, `down_cmds.jsonl`): append-only JSONL with
+  monotonic `seq` + **ack-based compaction**. Must-not-drop messages: intents,
+  apply-commands, events, chat. The reader skips an unparseable trailing line (a
+  partial write in flight); compaction only removes acked lines.
+- **Control** (`control.json`): the mod tells the bridge to host/join/stop.
+- **Status** (`bridge_status.json`): the bridge's liveness + session summary.
+
+## Threading
+
+UE4SS runs the pump via `LoopAsync` (off the game thread). All UE4 object access
+is marshaled with `ExecuteInGameThread` and wrapped in `pcall` + `IsValid`
+(`game/ue.lua`). The bridge runs its own loop with non-blocking sockets
+(`settimeout(0)`), so it never blocks on I/O.
+
+## Testing
+
+See [TESTING.md](TESTING.md). The engine is verified with unit tests, a real-TCP
+host + 3 clients + late joiner + conflicting edits, a 2000-entity snapshot, and a
+full bridge test (real files + real TCP between two bridges, both directions).

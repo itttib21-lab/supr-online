@@ -1,0 +1,153 @@
+-- Mod-side bridge adapter. Runs inside UE4SS. Keeps the real UE4 reads/writes
+-- (via SupralandAdapter) and exchanges state with the companion bridge over the
+-- file mailbox. The replication engine itself runs in the bridge process.
+--
+-- This is the default in-game transport because UE4SS's statically-linked Lua
+-- cannot load an external LuaSocket C module (see docs/ARCHITECTURE.md).
+local IPC = require("util.ipc")
+local SupralandAdapter = require("game.supraland_adapter")
+local UE = require("game.ue")
+local Log = require("util.log")
+
+local BridgeAdapter = {}
+BridgeAdapter.__index = BridgeAdapter
+
+local function remove(path) os.remove(path) end
+
+function BridgeAdapter.new(dir, config, sup_override)
+  local self = setmetatable({}, BridgeAdapter)
+  self.dir = dir:gsub("\\", "/")
+  self.config = config
+  -- sup_override lets tests inject a mock UE4 backend; in-game it is the real
+  -- SupralandAdapter that reads/writes UE4 actors.
+  self.sup = sup_override or SupralandAdapter.new({ config = config })
+  self.spawned = {}        -- avatar id -> true
+  self.last_prog = nil
+  self.status = nil
+  self.active = false
+  self:_open()
+  return self
+end
+
+function BridgeAdapter:_open()
+  self.up_state = IPC.snapshot(self.dir .. "/up_state.json")
+  self.up_events = IPC.mailbox(self.dir .. "/up_events.jsonl")
+  self.down_cmds = IPC.mailbox(self.dir .. "/down_cmds.jsonl")
+  self.down_state = IPC.snapshot(self.dir .. "/down_state.json")
+  self.control = IPC.snapshot(self.dir .. "/control.json")
+  self.bridge_status = IPC.snapshot(self.dir .. "/bridge_status.json")
+end
+
+function BridgeAdapter:_reset_files()
+  for _, f in ipairs({ "up_state.json", "up_events.jsonl", "up_events.jsonl.ack",
+    "down_cmds.jsonl", "down_cmds.jsonl.ack", "down_state.json", "control.json" }) do
+    remove(self.dir .. "/" .. f)
+  end
+  self:_open()
+end
+
+-- Begin a session: clear stale IPC, seed initial world, signal the bridge.
+function BridgeAdapter:start(role, ip, port)
+  self:_reset_files()
+  self.spawned = {}
+  self.last_prog = nil
+  local scan = self.sup:enumerate_world()
+  self.last_scan = scan
+  self.prog_seed = self.sup:read_progression()
+  self.up_state:write({
+    transform = self.sup:sample_local_transform(),
+    world_scan = scan,
+    progression_seed = self.prog_seed,
+    ready = true,
+  })
+  -- Host: seed the bridge's authoritative world via explicit intents so it is
+  -- complete regardless of snapshot/enumerate timing.
+  if role == "host" then
+    for _, e in ipairs(scan) do
+      self.up_events:append({ intent = { kind = "set_entity", id = e.id, type = e.type, props = e.props } })
+    end
+  end
+  self.control:write({
+    active = true, role = role, ip = ip, port = port or self.config.host_port,
+    bind = self.config.bind_address, name = self.config.player_name,
+    tick_hz = self.config.tick_hz, avatar_hz = self.config.avatar_hz,
+  })
+  self.active = true
+  Log.info("bridge session requested:", role, ip or "", port or self.config.host_port)
+end
+
+function BridgeAdapter:stop()
+  self.control:write({ active = false })
+  for id in pairs(self.spawned) do self.sup:despawn_avatar(id) end
+  self.spawned = {}
+  self.active = false
+end
+
+-- Called every game frame by main.lua's loop.
+function BridgeAdapter:pump()
+  if not self.active then return end
+
+  -- 1) Push local state up to the bridge.
+  self.up_state:write({
+    transform = self.sup:sample_local_transform(),
+    world_scan = self.last_scan,
+    progression_seed = self.prog_seed,
+    ready = true,
+  })
+  local intents = self.sup:poll_intents()
+  for _, intent in ipairs(intents) do
+    self.up_events:append({ intent = intent })
+  end
+  self.up_events:compact(512)
+
+  -- 2) Apply must-not-drop commands from the bridge.
+  local cmds = self.down_cmds:read_new()
+  for _, c in ipairs(cmds) do
+    if c.op == "apply_entity" then
+      self.sup:apply_entity(c.id, c.entity)
+    elseif c.op == "remove_entity" then
+      self.sup:remove_entity(c.id)
+    elseif c.op == "event" then
+      self.sup:apply_event(c.name, c.data)
+    elseif c.op == "notify" then
+      self.sup:notify(c.text)
+    end
+  end
+  self.down_cmds:ack()
+
+  -- 3) Apply latest-wins state (progression + avatars).
+  local st = self.down_state:read()
+  if st then
+    self.status = st
+    if st.progression and st.progression ~= self.last_prog then
+      self.sup:apply_progression(st.progression)
+      self.last_prog = st.progression
+    end
+    local names = st.names or {}
+    local avatars = st.avatars or {}
+    for id, name in pairs(names) do
+      if not self.spawned[id] then
+        self.sup:spawn_avatar(id, name)
+        self.spawned[id] = true
+      end
+      if avatars[id] then self.sup:update_avatar(id, avatars[id]) end
+    end
+    for id in pairs(self.spawned) do
+      if not names[id] then
+        self.sup:despawn_avatar(id)
+        self.spawned[id] = nil
+      end
+    end
+  end
+end
+
+function BridgeAdapter:send_chat(text)
+  if self.active then self.up_events:append({ intent = { kind = "event", name = "chat", data = { text = text } } }) end
+end
+
+function BridgeAdapter:peer_list()
+  if self.status and self.status.peers then return self.status.peers end
+  return {}
+end
+
+return BridgeAdapter

@@ -1,0 +1,184 @@
+-- ============================================================================
+-- Supraland Online — UE4SS entry point
+-- ============================================================================
+-- Host-authoritative co-op over Radmin VPN. See README.md and docs/ for setup.
+--
+-- Transport: the companion bridge (bridge/bridge.lua) runs the sync engine and
+-- does all TCP. This mod reads/writes UE4 actors and exchanges state with the
+-- bridge over a local file mailbox. Start the bridge once with run_bridge.bat,
+-- then use so.host / so.join in-game (or the F7/F8 keybinds).
+-- ============================================================================
+
+local function script_dir()
+  local src = debug.getinfo(1, "S").source:gsub("^@", "")
+  return src:match("^(.*)[/\\]main%.lua$") or "."
+end
+local DIR = script_dir()
+package.path = DIR .. "/?.lua;" .. DIR .. "/vendor/?.lua;" .. package.path
+package.cpath = DIR .. "/vendor/?.dll;" .. DIR .. "/vendor/?.so;" .. package.cpath
+
+local Log = require("util.log")
+local config = require("config")
+Log.set_level(config.log_level or "info")
+
+local M = { bridge = nil, config = config }
+
+-- Hot-reload safety: supersede any previous instance.
+local TOKEN = {}
+if _G.__SupralandOnlineBridge then
+  pcall(function() _G.__SupralandOnlineBridge:stop() end)
+  _G.__SupralandOnlineBridge = nil
+end
+_G.__SupralandOnlineToken = TOKEN
+
+local UE = require("game.ue")
+local BridgeAdapter = require("game.bridge_adapter")
+local Menu = require("ui.menu")
+local IPC = require("util.ipc")
+
+-- IPC dir lives at the mod root (Mods/SupralandOnline/ipc), shared with bridge.
+local IPC_DIR = (DIR .. "/../ipc"):gsub("\\", "/")
+local function ensure_ipc_dir()
+  os.execute('mkdir "' .. IPC_DIR:gsub("/", "\\") .. '" 2>nul')
+  os.execute('mkdir -p "' .. IPC_DIR .. '" 2>/dev/null')
+end
+
+local function in_game() return UE.is_valid(UE.player_pawn()) end
+
+local function bridge_alive()
+  local st = IPC.snapshot(IPC_DIR .. "/bridge_status.json"):read()
+  if not st or not st.ts then return false end
+  local ok, socket = pcall(require, "socket")
+  local now = (ok and socket.gettime) and socket.gettime() or os.time()
+  return (now - st.ts) < 3.0
+end
+
+local function stop_session()
+  if M.bridge then
+    pcall(function() M.bridge:stop() end)
+    M.bridge = nil
+    _G.__SupralandOnlineBridge = nil
+    Log.info("session stopped")
+  end
+end
+
+-- ---- controller (console commands + keybinds) ----
+local controller = { config = config }
+
+local function require_ready()
+  if not UE.available() then Log.warn("UE4SS not available") return false end
+  if not in_game() then Log.warn("Load into the game world first.") return false end
+  if not bridge_alive() then
+    Log.warn("Bridge not running. Start it with run_bridge.bat (see docs/INSTALL.md).")
+    Log.warn("Attempting to continue anyway — start the bridge if nothing happens.")
+  end
+  return true
+end
+
+function controller.host(port)
+  if not require_ready() then return end
+  stop_session()
+  ensure_ipc_dir()
+  port = port or config.host_port
+  M.bridge = BridgeAdapter.new(IPC_DIR, config)
+  M.bridge:start("host", nil, port)
+  _G.__SupralandOnlineBridge = M.bridge
+  local msg = string.format("Hosting on port %d. Friends join your Radmin IP:%d", port, port)
+  Log.info(msg); M.bridge.sup:notify(msg)
+end
+
+function controller.join(ip, port)
+  if not require_ready() then return end
+  if not ip or ip == "" then Log.warn("usage: so.join <ip> [port]") return end
+  stop_session()
+  ensure_ipc_dir()
+  port = port or config.host_port
+  M.bridge = BridgeAdapter.new(IPC_DIR, config)
+  M.bridge:start("join", ip, port)
+  _G.__SupralandOnlineBridge = M.bridge
+  M.bridge.sup:notify("Connecting to " .. ip .. ":" .. port .. " ...")
+end
+
+function controller.leave()
+  stop_session()
+  Log.info("Left the session.")
+end
+
+function controller.status()
+  if not M.bridge then
+    Log.info("Status: offline. Bridge " .. (bridge_alive() and "running" or "NOT running") ..
+      ". Use so.host or so.join <ip>.")
+    return
+  end
+  local st = M.bridge.status or {}
+  Log.info(string.format("Role: %s | id: %s | world entities: %s | coins: %s | RTT: %s ms",
+    tostring(st.role), tostring(st.id), tostring(st.world_count), tostring(st.coins),
+    st.rtt and string.format("%.0f", st.rtt) or "?"))
+  local peers = M.bridge:peer_list()
+  Log.info("Players (" .. #peers .. "):")
+  for _, p in ipairs(peers) do Log.info("  - " .. tostring(p.name) .. (p.you and " (you)" or "")) end
+end
+
+function controller.chat(text)
+  if not M.bridge then Log.warn("not in a session") return end
+  if not text or text == "" then return end
+  M.bridge:send_chat(text)
+end
+
+function controller.set_name(name)
+  if not name or name == "" then return end
+  config.player_name = name
+  Log.info("display name set to " .. name .. " (applies on next host/join)")
+end
+
+function controller.set_config(key, value)
+  if not key then Log.warn("usage: so.set <key> <value>") return end
+  local n = tonumber(value)
+  if value == "true" then value = true elseif value == "false" then value = false elseif n then value = n end
+  config[key] = value
+  if key == "log_level" then Log.set_level(value) end
+  Log.info("config." .. key .. " = " .. tostring(value))
+end
+
+-- ---- register interface ----
+if UE.available() then
+  Menu.register(controller)
+else
+  Log.warn("Not running inside UE4SS; mod idle (expected in tests).")
+end
+
+-- ---- main pump loop (off game thread; adapter marshals UE4 touches) ----
+if _G.LoopAsync then
+  LoopAsync(16, function()
+    if _G.__SupralandOnlineToken ~= TOKEN then return true end
+    if M.bridge and M.bridge.active then
+      local ok, err = pcall(function() M.bridge:pump() end)
+      if not ok then Log.error("pump error:", err) end
+    end
+    return false
+  end)
+end
+
+-- ---- optional startup automation, gated on world + bridge readiness ----
+if _G.LoopAsync and (config.auto_host or config.auto_join) then
+  local fired = false
+  LoopAsync(1000, function()
+    if _G.__SupralandOnlineToken ~= TOKEN then return true end
+    if fired then return true end
+    if in_game() and bridge_alive() then
+      fired = true
+      if config.auto_host then
+        controller.host()
+      elseif config.auto_join then
+        local ip, port = config.auto_join:match("^([^:]+):?(%d*)$")
+        controller.join(ip, tonumber(port) or config.host_port)
+      end
+      return true
+    end
+    return false
+  end)
+end
+
+Log.info("Supraland Online v" .. require("net.protocol").MOD_VERSION .. " loaded. Start the bridge, then 'so.help'.")
+
+return M

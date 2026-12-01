@@ -1,0 +1,84 @@
+# Scope & limitations (read this)
+
+This project is a **working co-op framework with a rigorously tested network
+core**, plus real UE4SS bindings for Supraland. It is honest about the boundary
+between what is verified and what depends on the live game.
+
+## What is verified (automated tests, run here)
+
+- **Protocol framing**: length-prefixed JSON, UTF-8, partial-chunk reassembly,
+  oversize/bad-frame rejection.
+- **World replication**: snapshot + delta, tombstones, idempotent/stale-delta
+  handling, host↔client convergence.
+- **Progression CRDT**: flags/gset/PN-counter/LWW merge correctness,
+  commutativity, idempotence, per-node attribution.
+- **Avatar interpolation**: bracketing lerp, shortest-path angles, bounded
+  extrapolation, out-of-order rejection.
+- **Real TCP**: host + 3 clients + late joiner + conflicting edits converge; a
+  **2000-entity** snapshot reassembles across read boundaries and 500-entity
+  deltas converge.
+- **Companion bridge end-to-end**: mod↔bridge **real file IPC** + bridge↔bridge
+  **real TCP**, convergence in both directions, late join, pooled progression.
+- **Installer**: copies/enables the mod into a simulated UE4SS layout; deployed
+  bridge resolves its paths and loads LuaSocket.
+
+Run them: `make test-all` (28 tests). Demo: `make sim`.
+
+## What requires the live game (cannot be tested in this repo)
+
+These depend on Supraland's actual UE4 objects and UE4SS runtime behavior, which
+are not present in a headless Linux environment:
+
+1. **Exact class/property names.** Supraland's Blueprint class and property names
+   vary by game version. `game/bindings.lua` ships with common-name defaults
+   (door/chest/coin/switch/…; `Coins`, etc.). You must **calibrate once** with
+   `so.dumpactors` / `so.inspect` / `so.dumpplayer` (see CALIBRATION.md). Until
+   calibrated, some objects won't sync.
+2. **Avatar proxies.** Remote players are spawned as clones of your character
+   class with collision/input disabled. Some builds may run side effects on spawn
+   or restrict spawning; if avatars misbehave, set `spawn_avatars=false` (you
+   still get world + progression sync) or refine the proxy in
+   `supraland_adapter.lua:spawn_avatar`.
+3. **Property write semantics.** Setting a replicated property (e.g. `bOpen`)
+   may not trigger the same visual/logic as the game's own interaction function.
+   For stubborn actors, add a custom `apply(actor, props, UE)` in bindings that
+   calls the right UFunction (discovered via UE4SS dumps).
+4. **Windows bridge runtime.** Built by `tools/build_bridge_windows.ps1` (MSVC /
+   MinGW) or downloaded from Releases. The Linux/dev runtime is built and tested
+   here; the Windows build follows the standard Lua+LuaSocket recipe but is not
+   compiled in this environment.
+
+## Design limitations (by choice, for a first working version)
+
+- **Level-placed actors only.** World sync targets actors with stable object
+  paths (doors, chests, coins, switches, breakables, enemies, movable blocks).
+  Transient dynamically-spawned actors (projectiles, particles) are not synced.
+- **Polling-based change detection.** Robust and version-agnostic, but a change
+  is detected within one tick (~`1/tick_hz`). Fast one-shot effects may need an
+  explicit `event` hook for immediacy.
+- **Host migration: none.** If the host leaves, the session ends. Friends can
+  re-host and rejoin; world state is not transferred between hosts.
+- **No save-file writing.** The mod never modifies saves. Shared-only progression
+  (e.g. a pooled coin counter) is session-scoped. Back up saves regardless.
+- **Player count.** Designed for 2–6 co-op players on a LAN/VPN, not large
+  servers. Avatar traffic scales with players × `avatar_hz`.
+- **Security.** Intents are validated for shape and identity, but this is a
+  trusted-friends co-op mod on a private VPN, not a hardened public server. Play
+  with people you trust.
+- **IPC latency.** The file mailbox adds ~1 frame; with interpolation it is
+  unnoticeable for co-op. The optional C++ transport (`cppmod/`) removes it.
+
+## Roadmap ideas
+
+- Per-actor `apply` hooks for puzzle-critical interactions.
+- Host migration + session state transfer.
+- Optional pooled-progression persistence keyed to the host save slot.
+- A graphical ImGui overlay (UE4SS C++ mod) instead of console + notifications.
+- UDP transport for avatars to cut bandwidth at higher player counts.
+
+## Safety
+
+- No anti-cheat in Supraland, but **use at your own risk** and **back up saves**.
+- The mod wraps all game access in `pcall` + `IsValid` and degrades gracefully;
+  a missing binding skips that object rather than crashing.
+- Not affiliated with or endorsed by Supra Games.

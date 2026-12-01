@@ -1,0 +1,369 @@
+-- Supraland GameAdapter: binds the sync engine to the live UE4.26 game via UE4SS.
+--
+-- World sync strategy: rather than hooking every interaction Blueprint (whose
+-- names vary by game version), the adapter REGISTERS actors by class pattern
+-- (game/bindings.lua) and detects changes by polling their replicated
+-- properties each tick. Local changes become intents; replicated changes are
+-- written back. Echo is suppressed by tracking last-synced props per actor, so
+-- applying a remote change never re-emits it as a new intent.
+--
+-- This covers level-placed puzzle actors (doors, chests, coins, switches,
+-- breakables, enemies, movable blocks) which share stable object paths across
+-- players loading the same map. Transient spawned actors are out of scope.
+local Class = require("util.class")
+local GameAdapter = require("game.adapter")
+local UE = require("game.ue")
+local Bindings = require("game.bindings")
+local Log = require("util.log")
+
+local SupralandAdapter = Class.extend(GameAdapter)
+
+local function now_seconds()
+  local ok, socket = pcall(require, "socket")
+  if ok and socket.gettime then return socket.gettime() end
+  return os.clock()
+end
+
+local function props_equal(a, b)
+  if a == b then return true end
+  if type(a) ~= "table" or type(b) ~= "table" then return false end
+  for k, v in pairs(a) do if not props_equal(v, b[k]) then return false end end
+  for k in pairs(b) do if a[k] == nil then return false end end
+  return true
+end
+
+function SupralandAdapter:ctor(opts)
+  opts = opts or {}
+  self.config = opts.config or {}
+  self.bindings = opts.bindings or Bindings
+  self.pid = "u" .. string.format("%08x", math.floor((now_seconds() * 1000) % 0xffffffff))
+  self.pname = self.config.player_name or "Player"
+  self.tracked = {}          -- id -> { actor, cat, last_props }
+  self.actor_index = {}      -- id -> { actor, cat }  (client lookup)
+  self.avatar_actors = {}    -- player id -> proxy actor
+  self.intent_queue = {}
+  self.last_scan = 0
+  self.rescan_interval = self.config.rescan_interval or 3.0
+  self.progress_last = {}    -- key -> last local value (for change detection)
+  self._pawn_class = nil
+end
+
+-- ---- identity / time ----
+function SupralandAdapter:local_player_id() return self.pid end
+function SupralandAdapter:local_player_name() return self.pname end
+function SupralandAdapter:now() return now_seconds() end
+
+-- ---- local transform ----
+function SupralandAdapter:sample_local_transform()
+  local pawn = UE.player_pawn()
+  if not pawn then
+    return { pos = { x = 0, y = 0, z = 0 }, rot = { pitch = 0, yaw = 0, roll = 0 }, vel = { x = 0, y = 0, z = 0 } }
+  end
+  return {
+    pos = UE.get_location(pawn) or { x = 0, y = 0, z = 0 },
+    rot = UE.get_rotation(pawn) or { pitch = 0, yaw = 0, roll = 0 },
+    vel = UE.get_velocity(pawn),
+  }
+end
+
+-- ---- remote avatars (visual clones of the player character) ----
+function SupralandAdapter:_pawn_class()
+  if self._pawn_class and UE.is_valid(self._pawn_class) then return self._pawn_class end
+  local pawn = UE.player_pawn()
+  if pawn then
+    local ok, c = pcall(function() return pawn:GetClass() end)
+    if ok and c then self._pawn_class = c end
+  end
+  return self._pawn_class
+end
+
+function SupralandAdapter:spawn_avatar(id, name)
+  if self.config.spawn_avatars == false then return end
+  if self.avatar_actors[id] then return end
+  UE.on_game_thread(function()
+    local class = self._pawn_class()
+    if not class then return end
+    local pawn = UE.player_pawn()
+    local pos = (pawn and UE.get_location(pawn)) or { x = 0, y = 0, z = 0 }
+    local proxy = UE.spawn_actor(class, pos, { pitch = 0, yaw = 0, roll = 0 })
+    if not proxy then
+      Log.warn("avatar spawn failed for", id, "(see docs/LIMITATIONS.md)")
+      return
+    end
+    -- Neuter the proxy so it is purely visual: no collision, no input, no AI.
+    pcall(function() proxy:SetActorEnableCollision(false) end)
+    pcall(function() proxy:SetActorTickEnabled(false) end)
+    pcall(function() proxy.bUseControllerRotationYaw = false end)
+    pcall(function()
+      local pc = UE.player_controller()
+      if pc then proxy:DetachFromControllerPendingDestroy() end
+    end)
+    pcall(function() proxy:Rename(nil, nil, 0) end)
+    self.avatar_actors[id] = proxy
+    Log.info("spawned avatar proxy for", id, name or "")
+  end)
+end
+
+function SupralandAdapter:update_avatar(id, xf)
+  local proxy = self.avatar_actors[id]
+  if not UE.is_valid(proxy) then return end
+  if xf.pos then UE.set_location(proxy, xf.pos) end
+  if xf.rot then UE.set_rotation(proxy, xf.rot) end
+end
+
+function SupralandAdapter:despawn_avatar(id)
+  local proxy = self.avatar_actors[id]
+  if proxy then UE.on_game_thread(function() UE.destroy_actor(proxy) end) end
+  self.avatar_actors[id] = nil
+end
+
+-- ---- world enumeration / reading ----
+function SupralandAdapter:_read_props(actor, cat)
+  if cat.read then
+    local ok, p = pcall(cat.read, actor, UE)
+    if ok then return p or {} end
+    return {}
+  end
+  local props = {}
+  for _, entry in ipairs(cat.props or {}) do
+    local name = type(entry) == "table" and entry.name or entry
+    local key = type(entry) == "table" and (entry.key or entry.name) or entry
+    local v = UE.read_prop(actor, name)
+    if v ~= nil then
+      -- Normalize UE bool/number to plain Lua values.
+      if type(v) == "boolean" or type(v) == "number" then
+        props[key] = v
+      elseif type(v) == "string" then
+        props[key] = v
+      end
+    end
+  end
+  return props
+end
+
+function SupralandAdapter:_scan()
+  local actors = UE.all_actors()
+  local found = {}
+  for _, actor in ipairs(actors) do
+    local cname = UE.class_name(actor)
+    local cat = self.bindings.match_category(cname)
+    if cat then
+      local id = UE.full_name(actor)
+      if id then
+        found[id] = { actor = actor, cat = cat }
+      end
+    end
+  end
+  return found
+end
+
+function SupralandAdapter:enumerate_world()
+  local out = {}
+  UE.on_game_thread(function()
+    local found = self:_scan()
+    self.actor_index = found
+    self.tracked = {}
+    for id, info in pairs(found) do
+      local props = self:_read_props(info.actor, info.cat)
+      self.tracked[id] = { actor = info.actor, cat = info.cat, last_props = props }
+      out[#out + 1] = { id = id, type = info.cat.type, props = props }
+    end
+    self.last_scan = self:now()
+  end)
+  Log.info("world scan:", #out, "syncable actors")
+  return out
+end
+
+function SupralandAdapter:read_entity(id)
+  local t = self.tracked[id]
+  if not t or not UE.is_valid(t.actor) then return nil end
+  return { type = t.cat.type, props = self:_read_props(t.actor, t.cat) }
+end
+
+-- ---- client: apply replicated world state ----
+function SupralandAdapter:_ensure_index()
+  if next(self.actor_index) == nil then
+    UE.on_game_thread(function() self.actor_index = self:_scan() end)
+  end
+end
+
+function SupralandAdapter:_find_actor(id)
+  local info = self.actor_index[id]
+  if info and UE.is_valid(info.actor) then return info end
+  -- Rescan once if missing (actor may have streamed in).
+  UE.on_game_thread(function() self.actor_index = self:_scan() end)
+  info = self.actor_index[id]
+  if info and UE.is_valid(info.actor) then return info end
+  return nil
+end
+
+function SupralandAdapter:_apply_props(actor, cat, props)
+  if cat.apply then
+    pcall(cat.apply, actor, props, UE)
+    return
+  end
+  for _, entry in ipairs(cat.props or {}) do
+    local name = type(entry) == "table" and entry.name or entry
+    local key = type(entry) == "table" and (entry.key or entry.name) or entry
+    if props[key] ~= nil then
+      UE.write_prop(actor, name, props[key])
+    end
+  end
+end
+
+function SupralandAdapter:apply_entity(id, entity)
+  UE.on_game_thread(function()
+    self:_ensure_index()
+    local info = self:_find_actor(id)
+    if not info then return end
+    local cat = info.cat
+    self:_apply_props(info.actor, cat, entity.props or {})
+    -- Suppress echo: remember what we just applied.
+    self.tracked[id] = { actor = info.actor, cat = cat, last_props = entity.props or {} }
+  end)
+end
+
+function SupralandAdapter:remove_entity(id)
+  UE.on_game_thread(function()
+    local info = self:_find_actor(id)
+    if not info then return end
+    local actor = info.actor
+    if info.cat.on_remove == "destroy" then
+      UE.destroy_actor(actor)
+    else -- "hide": make invisible + non-interactive without destroying level state
+      pcall(function() actor:SetActorHiddenInGame(true) end)
+      pcall(function() actor:SetActorEnableCollision(false) end)
+    end
+    self.tracked[id] = nil
+  end)
+end
+
+-- ---- progression ----
+function SupralandAdapter:read_progression()
+  -- Seed the host's shared progression from the local player's current values.
+  local state = { flags = {}, gset = {}, counters = {}, lww = {} }
+  local pawn = UE.player_pawn()
+  if not pawn then return state end
+  for _, f in ipairs(self.bindings.progress_fields) do
+    local v = UE.read_prop(pawn, f.prop)
+    if v ~= nil then
+      if f.kind == "flag" and v then
+        state.flags[f.key] = true
+      elseif f.kind == "count" and type(v) == "number" then
+        state.counters[f.key] = { [self.pid] = { p = v, n = 0 } }
+      elseif f.kind == "lww" then
+        state.lww[f.key] = { v = v, ts = os.time(), node = self.pid }
+      end
+      self.progress_last[f.key] = v
+    end
+  end
+  return state
+end
+
+function SupralandAdapter:apply_progression(state)
+  if not state then return end
+  UE.on_game_thread(function()
+    local pawn = UE.player_pawn()
+    if not pawn then return end
+    for _, f in ipairs(self.bindings.progress_fields) do
+      if f.share then
+        if f.kind == "flag" then
+          if state.flags and state.flags[f.key] then UE.write_prop(pawn, f.prop, true) end
+        elseif f.kind == "count" then
+          local total = 0
+          if state.counters and state.counters[f.key] then
+            for _, pn in pairs(state.counters[f.key]) do total = total + (pn.p - pn.n) end
+          end
+          UE.write_prop(pawn, f.prop, total)
+          self.progress_last[f.key] = total
+        elseif f.kind == "lww" then
+          local e = state.lww and state.lww[f.key]
+          if e then UE.write_prop(pawn, f.prop, e.v); self.progress_last[f.key] = e.v end
+        end
+      end
+    end
+  end)
+end
+
+-- ---- intents: detect local world + progression changes ----
+function SupralandAdapter:poll_intents()
+  local q = self.intent_queue
+  self.intent_queue = {}
+  local now = self:now()
+
+  UE.on_game_thread(function()
+    -- Periodic rescan to pick up newly streamed/spawned syncable actors.
+    if now - self.last_scan >= self.rescan_interval then
+      self.last_scan = now
+      local found = self:_scan()
+      for id, info in pairs(found) do
+        self.actor_index[id] = info
+        if not self.tracked[id] then
+          local props = self:_read_props(info.actor, info.cat)
+          self.tracked[id] = { actor = info.actor, cat = info.cat, last_props = props }
+          q[#q + 1] = { kind = "set_entity", id = id, type = info.cat.type, props = props }
+        end
+      end
+    end
+
+    -- Detect changes / removals among tracked actors.
+    for id, t in pairs(self.tracked) do
+      if not UE.is_valid(t.actor) then
+        q[#q + 1] = { kind = "remove_entity", id = id }
+        self.tracked[id] = nil
+      else
+        local props = self:_read_props(t.actor, t.cat)
+        if not props_equal(props, t.last_props) then
+          t.last_props = props
+          q[#q + 1] = { kind = "set_entity", id = id, type = t.cat.type, props = props }
+        end
+      end
+    end
+
+    -- Detect progression changes on the local player.
+    local pawn = UE.player_pawn()
+    if pawn then
+      for _, f in ipairs(self.bindings.progress_fields) do
+        local v = UE.read_prop(pawn, f.prop)
+        if v ~= nil and v ~= self.progress_last[f.key] then
+          local prev = self.progress_last[f.key]
+          self.progress_last[f.key] = v
+          if f.kind == "flag" and v then
+            q[#q + 1] = { kind = "progress", op = "flag", key = f.key }
+          elseif f.kind == "count" and type(v) == "number" then
+            local delta = v - (type(prev) == "number" and prev or 0)
+            if delta ~= 0 then q[#q + 1] = { kind = "progress", op = "count", key = f.key, delta = delta } end
+          elseif f.kind == "lww" then
+            q[#q + 1] = { kind = "progress", op = "lww", key = f.key, value = v, ts = os.time() }
+          end
+        end
+      end
+    end
+  end)
+
+  return q
+end
+
+-- Queue a one-shot event (e.g. from a UI action or a hooked cutscene).
+function SupralandAdapter:queue_event(name, data)
+  self.intent_queue[#self.intent_queue + 1] = { kind = "event", name = name, data = data }
+end
+
+function SupralandAdapter:apply_event(name, data)
+  -- Default: surface as a notification. Game-specific event playback can be
+  -- wired here (e.g. trigger a sound / cutscene) once calibrated.
+  Log.info("event:", name)
+end
+
+function SupralandAdapter:notify(text)
+  Log.info(text)
+  UE.on_game_thread(function()
+    local ks = UE.kismet_system()
+    local pc = UE.player_controller()
+    if ks and pc then
+      pcall(function() ks:PrintString(pc, "[Co-op] " .. tostring(text), true, false, { R = 0.3, G = 0.8, B = 1.0, A = 1.0 }, 4.0) end)
+    end
+  end)
+end
+
+return SupralandAdapter
