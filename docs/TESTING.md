@@ -7,9 +7,9 @@ LuaSocket toolchain is built into `.toolchain/` (git-ignored).
 
 ```bash
 make toolchain     # build Lua 5.4 + LuaSocket (Linux/macOS; needs gcc, make, curl)
-make test          # unit + loopback integration  (43 tests)
+make test          # unit + loopback integration  (44 tests)
 make test-tcp      # real TCP + companion bridge   (4 tests)
-make test-all      # everything                    (47 tests)
+make test-all      # everything                    (48 tests)
 make sim           # scripted 5-player co-op demo over real TCP
 ```
 
@@ -41,7 +41,10 @@ Or run directly:
   (`ui/hud_model.lua`) for offline/host/client status + controls reference, and the
   UMG overlay (`ui/overlay.lua`) driven through the real `game/ue.lua` wrappers with
   fake UE4SS globals — panel construction, live status refresh, show/hide toggle,
-  destroy, and the on-screen-text fallback when UMG classes are unavailable.
+  destroy, and the on-screen-text fallback when UMG classes are unavailable. Also
+  a console-dispatch regression: both `so <cmd>` and the documented `so.<cmd>`
+  forms route to the right action with UE4SS's parameter layout (command name
+  excluded), and all five keybinds register.
 - `test_sync_quality.lua` — the v0.4.0 sync upgrades: the pure clock module
   (`sync/clock.lua`) offset snap + adaptive jitter buffer; a client converging to a
   host clock **1000 s ahead** and still rendering the host avatar moving (the

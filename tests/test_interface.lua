@@ -136,4 +136,75 @@ H.test("interface: falls back to on-screen text when UMG is unavailable", functi
   package.loaded["ui.overlay"] = nil
 end)
 
+-- ---- console command dispatch (regression: so.* + so <cmd>, UE4SS param layout) ----
+-- UE4SS matches the first console token EXACTLY and passes the remaining tokens
+-- as parameters WITHOUT the command name. Earlier the mod read the subcommand
+-- from params[2] (off by one) and only registered "so", so the documented
+-- "so.host" did nothing and "so host" printed help. Verify both forms now work.
+H.test("interface: console commands dispatch for both 'so <cmd>' and 'so.<cmd>'", function()
+  local handlers = {}
+  local keybind_count = 0
+  local saved = {
+    RegisterConsoleCommandHandler = _G.RegisterConsoleCommandHandler,
+    RegisterKeyBind = _G.RegisterKeyBind, Key = _G.Key,
+  }
+  _G.RegisterConsoleCommandHandler = function(name, fn) handlers[name] = fn end
+  _G.RegisterKeyBind = function() keybind_count = keybind_count + 1 end
+  _G.Key = { F6 = 117, F7 = 118, F8 = 119, F9 = 120, F10 = 121 }
+
+  local calls = {}
+  local function rec(name) return function(...) calls[#calls + 1] = { name = name, args = { ... } } end end
+  local function last(name)
+    for i = #calls, 1, -1 do if calls[i].name == name then return calls[i] end end
+    return nil
+  end
+  local controller = {
+    config = { default_host_ip = "26.0.0.1",
+      keybinds = { menu = "F6", host = "F7", join = "F8", leave = "F9", status = "F10" } },
+    host = rec("host"), join = rec("join"), leave = rec("leave"), status = rec("status"),
+    resync = rec("resync"), chat = rec("chat"), set_name = rec("set_name"),
+    set_config = rec("set_config"), menu = rec("menu"),
+  }
+
+  package.loaded["ui.menu"] = nil
+  local Menu = require("ui.menu")
+  Menu.register(controller)
+
+  H.ok(handlers["so"], "space-form 'so' registered")
+  H.ok(handlers["so.host"], "dotted 'so.host' registered")
+  H.ok(handlers["so.join"], "dotted 'so.join' registered")
+  H.eq(keybind_count, 5, "all five keybinds registered")
+
+  local ar = {}
+  -- Space form: parameters exclude the command name -> {"host","27015"}.
+  handlers["so"]("so host 27015", { "host", "27015" }, ar)
+  H.eq(last("host").args[1], 27015, "'so host 27015' -> host(27015)")
+  handlers["so"]("so join 26.1.2.3 27016", { "join", "26.1.2.3", "27016" }, ar)
+  H.eq(last("join").args[1], "26.1.2.3", "'so join' parses ip")
+  H.eq(last("join").args[2], 27016, "'so join' parses port")
+
+  -- Dotted form: parameters are already just the arguments.
+  handlers["so.host"]("so.host 27015", { "27015" }, ar)
+  H.eq(last("host").args[1], 27015, "'so.host 27015' -> host(27015)")
+  handlers["so.join"]("so.join 26.9.9.9", { "26.9.9.9" }, ar)
+  H.eq(last("join").args[1], "26.9.9.9", "'so.join <ip>' parses ip")
+  handlers["so.menu"]("so.menu", {}, ar)
+  H.ok(last("menu"), "'so.menu' toggles the interface")
+  handlers["so.chat"]("so.chat hello world", { "hello", "world" }, ar)
+  H.eq(last("chat").args[1], "hello world", "'so.chat' joins words")
+  handlers["so.set"]("so.set log_level debug", { "log_level", "debug" }, ar)
+  H.eq(last("set_config").args[1], "log_level", "'so.set' key")
+  H.eq(last("set_config").args[2], "debug", "'so.set' value")
+
+  -- Bare "so" shows help and must not trigger any action.
+  local before = #calls
+  handlers["so"]("so", {}, ar)
+  H.eq(#calls, before, "bare 'so' shows help without side effects")
+
+  _G.RegisterConsoleCommandHandler = saved.RegisterConsoleCommandHandler
+  _G.RegisterKeyBind = saved.RegisterKeyBind
+  _G.Key = saved.Key
+  package.loaded["ui.menu"] = nil
+end)
+
 return H

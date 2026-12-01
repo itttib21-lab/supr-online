@@ -35,11 +35,50 @@ local HELP = {
   "so.dumpplayer         dump player properties",
 }
 
-local function join_args(parts, from)
-  local out = {}
-  for i = from, #parts do out[#out + 1] = parts[i] end
-  return table.concat(out, " ")
+-- Shared command dispatcher. `sub` is the subcommand; `args` holds the arguments
+-- that follow it. UE4SS passes console parameters WITHOUT the command name, so
+-- callers must strip the command token before invoking this.
+local function dispatch(controller, sub, args)
+  sub = (sub or "help"):lower()
+  if sub == "menu" or sub == "ui" then
+    if controller.menu then controller.menu() else Log.warn("interface not available") end
+  elseif sub == "host" then
+    controller.host(tonumber(args[1]))
+  elseif sub == "join" then
+    local ip = args[1]
+    local port = tonumber(args[2])
+    if not ip then Log.warn("usage: so.join <ip> [port]") else controller.join(ip, port) end
+  elseif sub == "leave" or sub == "stop" then
+    controller.leave()
+  elseif sub == "status" then
+    controller.status()
+  elseif sub == "resync" then
+    controller.resync()
+  elseif sub == "chat" or sub == "say" then
+    controller.chat(table.concat(args, " "))
+  elseif sub == "name" then
+    controller.set_name(table.concat(args, " "))
+  elseif sub == "set" then
+    local rest = {}
+    for i = 2, #args do rest[#rest + 1] = args[i] end
+    controller.set_config(args[1], table.concat(rest, " "))
+  elseif sub == "dumpactors" then
+    Discovery.dump_actors(args[1])
+  elseif sub == "inspect" then
+    Discovery.inspect(args[1])
+  elseif sub == "dumpplayer" then
+    Discovery.dump_player()
+  else
+    Log.info("==== Supraland Online commands ====")
+    for _, line in ipairs(HELP) do Log.info("  " .. line) end
+  end
 end
+
+-- Subcommands exposed both as "so <sub>" and as the documented "so.<sub>".
+local SUBCOMMANDS = {
+  "menu", "ui", "host", "join", "leave", "stop", "status", "resync",
+  "chat", "say", "name", "set", "dumpactors", "inspect", "dumpplayer", "help",
+}
 
 -- controller: { host, join, leave, status, chat, set_name, set_config, config }
 function Menu.register(controller)
@@ -48,40 +87,25 @@ function Menu.register(controller)
     return
   end
 
-  RegisterConsoleCommandHandler("so", function(_cmd, parts, _ar)
-    local sub = (parts[2] or "help"):lower()
-    if sub == "menu" or sub == "ui" then
-      if controller.menu then controller.menu() else Log.warn("interface not available") end
-    elseif sub == "host" then
-      controller.host(tonumber(parts[3]))
-    elseif sub == "join" then
-      local ip = parts[3]
-      local port = tonumber(parts[4])
-      if not ip then Log.warn("usage: so.join <ip> [port]") else controller.join(ip, port) end
-    elseif sub == "leave" or sub == "stop" then
-      controller.leave()
-    elseif sub == "status" then
-      controller.status()
-    elseif sub == "resync" then
-      controller.resync()
-    elseif sub == "chat" or sub == "say" then
-      controller.chat(join_args(parts, 3))
-    elseif sub == "name" then
-      controller.set_name(join_args(parts, 3))
-    elseif sub == "set" then
-      controller.set_config(parts[3], join_args(parts, 4))
-    elseif sub == "dumpactors" then
-      Discovery.dump_actors(parts[3])
-    elseif sub == "inspect" then
-      Discovery.inspect(parts[3])
-    elseif sub == "dumpplayer" then
-      Discovery.dump_player()
-    else
-      Log.info("==== Supraland Online commands ====")
-      for _, line in ipairs(HELP) do Log.info("  " .. line) end
-    end
+  -- Space form: "so host 27015". UE4SS matches the first token exactly and
+  -- passes the remaining tokens as parameters (command name excluded), so the
+  -- subcommand is params[1] and the arguments start at params[2].
+  RegisterConsoleCommandHandler("so", function(_full, params, _ar)
+    local args = {}
+    for i = 2, #params do args[#args + 1] = params[i] end
+    dispatch(controller, params[1], args)
     return true
   end)
+
+  -- Dotted form: "so.host 27015". UE4SS looks the handler up by the exact first
+  -- token, so each documented so.* command needs its own registration; the
+  -- parameters here are already just the arguments.
+  for _, sub in ipairs(SUBCOMMANDS) do
+    RegisterConsoleCommandHandler("so." .. sub, function(_full, params, _ar)
+      dispatch(controller, sub, params)
+      return true
+    end)
+  end
 
   -- Keybinds.
   if _G.RegisterKeyBind and _G.Key then
@@ -102,7 +126,7 @@ function Menu.register(controller)
     bind(kb.status, function() controller.status() end)
   end
 
-  Log.info("commands + keybinds registered (type 'so.help' in console)")
+  Log.info("commands + keybinds registered (type 'so.help' or 'so help' in console)")
 end
 
 return Menu

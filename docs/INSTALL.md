@@ -136,6 +136,7 @@ class/property names vary. See [CALIBRATION.md](CALIBRATION.md):
 | Bridge: "LuaSocket not found" | Build/download the runtime (step 2). |
 | Friend can't connect | Same Radmin network? Correct `26.x.x.x` IP? Allow the bridge through Windows Firewall (see RADMIN_SETUP). |
 | No console | `ConsoleEnabled=1`, `GuiConsoleEnabled=1` in `UE4SS-settings.ini`. |
+| `so.*` commands / F6–F10 do nothing | Use mod **0.4.1+** (0.4.0 had a console-command bug — re-run the installer, it auto-removes the old version). Be **in-world** (load a save) with the game window focused. In the UE4SS console both `so.host` and `so host` work. Check `UE4SS.log` for `commands + keybinds registered`. |
 | F6 panel doesn't appear | Be in-world (load a save). Check `UE4SS.log` for "overlay panel constructed"; if it says "using on-screen text fallback", the status draws as screen text instead. Set `config.ui.show_on_start=true` to auto-open. |
 | World objects don't sync | Calibrate `bindings.lua` (CALIBRATION.md). |
 | Avatars invisible | Some builds restrict spawning; set `spawn_avatars=false` or see LIMITATIONS.md. |
