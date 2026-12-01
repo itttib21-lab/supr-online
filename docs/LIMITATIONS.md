@@ -18,11 +18,16 @@ between what is verified and what depends on the live game.
   **2000-entity** snapshot reassembles across read boundaries and 500-entity
   deltas converge.
 - **Companion bridge end-to-end**: mod↔bridge **real file IPC** + bridge↔bridge
-  **real TCP**, convergence in both directions, late join, pooled progression.
+  **real TCP**, convergence in both directions, late join, pooled progression,
+  **dynamic entities + vitals** through the full chain.
+- **Full-sync features**: host-authoritative **dynamic entities** (enemies /
+  physics blocks) stream + interpolate to client puppets; dynamic removal;
+  **player vitals** (health); **auto-reconnect** with re-convergence;
+  **on-demand + periodic keyframe resync** healing drift.
 - **Installer**: copies/enables the mod into a simulated UE4SS layout; deployed
   bridge resolves its paths and loads LuaSocket.
 
-Run them: `make test-all` (28 tests). Demo: `make sim`.
+Run them: `make test-all` (35 tests). Demo: `make sim`.
 
 ## What requires the live game (cannot be tested in this repo)
 
@@ -51,10 +56,17 @@ are not present in a headless Linux environment:
 ## Design limitations (by choice, for a first working version)
 
 - **Level-placed actors only.** World sync targets actors with stable object
-  paths (doors, chests, coins, switches, breakables, enemies, movable blocks).
-  Transient dynamically-spawned actors (projectiles, particles) are not synced.
-- **Polling-based change detection.** Robust and version-agnostic, but a change
-  is detected within one tick (~`1/tick_hz`). Fast one-shot effects may need an
+  paths (doors, chests, coins, switches, breakables, enemies, movable blocks,
+  elevators, keys, checkpoints). Transient dynamically-spawned actors
+  (projectiles, particles) are not synced.
+- **Enemies / physics are host-simulated.** The host runs their AI/physics and
+  streams transforms; clients puppet them (local AI/physics disabled on first
+  apply). This needs per-class calibration to neuter the right components —
+  see `supraland_adapter.lua:apply_dynamic`. Discrete enemy health/death flows
+  through the world channel.
+- **Polling-based discrete change detection.** Robust and version-agnostic, but a
+  discrete change is detected within one tick (~`1/tick_hz`). Continuous motion
+  uses the faster dynamic channel (`dyn_hz`). Fast one-shot effects may need an
   explicit `event` hook for immediacy.
 - **Host migration: none.** If the host leaves, the session ends. Friends can
   re-host and rejoin; world state is not transferred between hosts.

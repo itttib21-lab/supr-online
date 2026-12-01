@@ -1,6 +1,6 @@
 # Wire protocol
 
-Version: **1** (`net/protocol.lua`). Transport: **TCP** (reliable, ordered).
+Version: **2** (`net/protocol.lua`). Transport: **TCP** (reliable, ordered).
 
 ## Framing
 
@@ -26,7 +26,9 @@ peers the overhead is negligible.
 | `snapshot` | H→C | full state on join | `world`, `progression`, `names` |
 | `intent` | C→H | request a mutation | `intent` (see below) |
 | `delta` | H→C | changes since a seq | `seq`, `entities`, `removed`, `progression?` |
-| `avatar` | P→P | transform sample (relayed) | `id`, `pos`, `rot`, `vel`, `ts` |
+| `avatar` | P→P | transform + vitals sample (relayed) | `id`, `pos`, `rot`, `vel`, `ts`, `hp?`, `maxhp?` |
+| `dyn` | H→C | host-simulated dynamic entity transforms | `ts`, `ents` (id→{pos,rot,vel,type}), `removed?` |
+| `resync` | C→H | request a fresh full snapshot | — |
 | `event` | H→C | one-shot / presence | `name`, `data` |
 | `chat` | P→P | text (relayed) | `id`, `name`, `text` |
 | `ping`/`pong` | both | keepalive / RTT | `ts` |
@@ -71,6 +73,30 @@ originating player's node id (so shared counters stay conflict-free).
 clock seconds. The host **overwrites `id`** with the authenticated peer id (never
 trusts client-claimed identity) and relays to the other clients. Receivers buffer
 samples and interpolate at `now - interp_delay`.
+
+### Dynamic entities (host-authoritative simulation)
+
+Enemies and physics puzzle blocks are simulated **only on the host**. The host
+streams their transforms in `dyn` batches at `dyn_hz`; clients render them as
+interpolated puppets (same smoother as avatars). Discrete state (enemy health /
+death) still flows through the world channel.
+
+```json
+{ "t":"dyn", "ts":123.45,
+  "ents": { "PersistentLevel.Enemy_7": { "pos":{"x":1,"y":2,"z":3}, "rot":{"pitch":0,"yaw":90,"roll":0}, "vel":{"x":0,"y":0,"z":0}, "type":"enemy" } },
+  "removed": ["PersistentLevel.Enemy_3"] }
+```
+
+The join `snapshot` also carries a `dynamics` map (+ `dyn_ts`) so late joiners see
+current poses immediately. `removed` tells clients to drop a puppet (e.g. a
+despawned enemy).
+
+### Resync
+
+A client sends `resync` to request a fresh full `snapshot` (tagged `keyframe:true`
+so it is applied silently). The host also broadcasts a keyframe snapshot every
+`resync_interval` seconds to heal any drift. Clients auto-reconnect with backoff
+if the TCP link drops, then receive a fresh snapshot.
 
 ### Presence events
 

@@ -69,25 +69,42 @@ Bindings.world = {
   },
   {
     type = "enemy",
-    class_patterns = { "enemy", "monster", "ai_", "creature" },
+    class_patterns = { "enemy", "monster", "ai_", "creature", "spider", "bot_" },
     props = { "Health", "bDead", "bIsDead", "bAlive" },
+    -- Enemies are host-simulated: discrete state (health/death) goes through the
+    -- world channel; position/movement streams through the dynamic channel.
+    dynamic = true,
   },
   {
     type = "movable",
-    class_patterns = { "movableblock", "pushblock", "physicsblock", "carryable" },
-    -- Movable puzzle blocks replicate their transform so co-op partners see the
-    -- same solution state.
-    read = function(actor, UE)
-      local p = UE.get_location(actor)
-      local r = UE.get_rotation(actor)
-      return { pos = p, rot = r }
-    end,
-    apply = function(actor, props, UE)
-      if props.pos then UE.set_location(actor, props.pos) end
-      if props.rot then UE.set_rotation(actor, props.rot) end
-    end,
+    class_patterns = { "movableblock", "pushblock", "physicsblock", "carryable", "pushable", "physicscube" },
+    -- Physics puzzle blocks are host-simulated; their transform streams through
+    -- the dynamic channel (dynamic_only skips the discrete world channel).
+    dynamic = true,
+    dynamic_only = true,
+  },
+  {
+    type = "elevator",
+    class_patterns = { "elevator", "lift", "movingplatform", "platform" },
+    props = { "bActive", "Active", "bMoving", "TargetFloor", "Floor" },
+    dynamic = true,
+  },
+  {
+    type = "key",
+    class_patterns = { "keypickup", "keyitem", "keys_" },
+    props = { "bCollected", "Collected", "bPickedUp" },
+    on_remove = "hide",
+  },
+  {
+    type = "checkpoint",
+    class_patterns = { "checkpoint", "respawnpoint", "savepoint" },
+    props = { "bActive", "Active", "bReached" },
   },
 }
+
+-- Types the host simulates and streams as dynamic transforms. A category is
+-- dynamic when its `dynamic` flag is set (see above). `dynamic_only` categories
+-- are excluded from the discrete world channel (transform-only).
 
 -- Progression fields. Defaults are conservative: abilities/secret-style flags
 -- are safe to pool (monotonic). Coin pooling is OFF by default because the game
@@ -95,11 +112,18 @@ Bindings.world = {
 -- have verified it doesn't double-count (see docs/PROGRESSION.md).
 Bindings.progress_fields = {
   { key = "coins", prop = "Coins", kind = "count", share = false },
-  -- Example ability/upgrade flags — rename `prop` to match your build via
-  -- so.dumpplayer. Left commented until calibrated:
-  -- { key = "ability_doublejump", prop = "bHasDoubleJump", kind = "flag", share = true },
-  -- { key = "ability_dash",       prop = "bHasDash",       kind = "flag", share = true },
-  -- { key = "story_stage",        prop = "StoryStage",     kind = "lww",  share = true },
+  -- Ability/upgrade flags are monotonic and SAFE to pool (share=true). Rename
+  -- `prop` to match your build via so.dumpplayer, then uncomment. Supraland's
+  -- upgrade names vary; these are common candidates:
+  -- { key = "ability_doublejump", prop = "bHasDoubleJump",  kind = "flag", share = true },
+  -- { key = "ability_triplejump", prop = "bHasTripleJump",  kind = "flag", share = true },
+  -- { key = "ability_dash",       prop = "bHasDash",        kind = "flag", share = true },
+  -- { key = "ability_sword",      prop = "bHasSword",       kind = "flag", share = true },
+  -- { key = "ability_gun",        prop = "bHasGun",         kind = "flag", share = true },
+  -- { key = "ability_magnet",     prop = "bHasMagnet",      kind = "flag", share = true },
+  -- { key = "story_stage",        prop = "StoryStage",      kind = "lww",  share = true },
+  -- Secrets / unique discoveries pool as a grow-only set (use op="member"):
+  -- { key = "secrets", prop = nil, kind = "gset", share = false },
 }
 
 -- Categories are matched case-insensitively; first match wins.

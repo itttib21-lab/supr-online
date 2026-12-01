@@ -66,11 +66,19 @@ provided as an advanced alternative under [`cppmod/`](../cppmod/).
   The host validates, applies, bumps a monotonic `seq`, and broadcasts deltas.
   New joiners get a full **snapshot**, then deltas. TCP guarantees ordering, so
   deltas apply cleanly; stale/duplicate seqs are ignored (idempotent).
-- **Movement:** owner-authoritative. Each peer samples its own transform at
-  `avatar_hz` and the host relays it; remotes render at `now - interp_delay` with
-  interpolation + bounded extrapolation (`sync/avatar.lua`).
+- **Movement:** owner-authoritative. Each peer samples its own transform + vitals
+  (health) at `avatar_hz` and the host relays it; remotes render at
+  `now - interp_delay` with interpolation + bounded extrapolation
+  (`sync/avatar.lua`).
+- **Dynamic entities (enemies / physics):** host-authoritative *simulation*. The
+  host runs their AI/physics and streams transforms in `dyn` batches at `dyn_hz`;
+  clients render interpolated puppets (`sync/dynamics.lua`) with local AI/physics
+  disabled. Discrete state (enemy health/death) still uses the world channel.
 - **Progression:** a state-based **CRDT** (`sync/progression.lua`) so concurrent
   edits merge deterministically — see [PROGRESSION.md](PROGRESSION.md).
+- **Reliability:** clients **auto-reconnect** with exponential backoff and get a
+  fresh snapshot; the host broadcasts a periodic **keyframe snapshot**
+  (`resync_interval`), and a client can request one on demand (`so.resync`).
 
 ## World change detection (no per-Blueprint hooks)
 

@@ -51,13 +51,19 @@ function BridgeAdapter:start(role, ip, port)
   self:_reset_files()
   self.spawned = {}
   self.last_prog = nil
+  self.role = role
+  self.dyn_list = nil
+  self.last_dyn_scan = 0
   local scan = self.sup:enumerate_world()
   self.last_scan = scan
   self.prog_seed = self.sup:read_progression()
+  if role == "host" then self.dyn_list = self.sup:enumerate_dynamics() end
   self.up_state:write({
     transform = self.sup:sample_local_transform(),
     world_scan = scan,
     progression_seed = self.prog_seed,
+    vitals = self.sup:sample_local_vitals(),
+    dyn_list = self.dyn_list,
     ready = true,
   })
   -- Host: seed the bridge's authoritative world via explicit intents so it is
@@ -71,6 +77,9 @@ function BridgeAdapter:start(role, ip, port)
     active = true, role = role, ip = ip, port = port or self.config.host_port,
     bind = self.config.bind_address, name = self.config.player_name,
     tick_hz = self.config.tick_hz, avatar_hz = self.config.avatar_hz,
+    dyn_hz = self.config.dyn_hz, interp_delay = self.config.interp_delay,
+    resync_interval = self.config.resync_interval,
+    reconnect_delay = self.config.reconnect_delay, reconnect_max = self.config.reconnect_max,
   })
   self.active = true
   Log.info("bridge session requested:", role, ip or "", port or self.config.host_port)
@@ -86,14 +95,30 @@ end
 -- Called every game frame by main.lua's loop.
 function BridgeAdapter:pump()
   if not self.active then return end
+  local now = self.sup:now()
 
-  -- 1) Push local state up to the bridge.
-  self.up_state:write({
+  -- 1) Push local state up to the bridge (transform, vitals, host dynamics).
+  local up = {
     transform = self.sup:sample_local_transform(),
     world_scan = self.last_scan,
     progression_seed = self.prog_seed,
+    vitals = self.sup:sample_local_vitals(),
     ready = true,
-  })
+  }
+  if self.role == "host" then
+    if not self.dyn_list or now - self.last_dyn_scan >= 3.0 then
+      self.last_dyn_scan = now
+      self.dyn_list = self.sup:enumerate_dynamics()
+    end
+    local dyn = {}
+    for _, d in ipairs(self.dyn_list or {}) do
+      local s = self.sup:sample_dynamic(d.id)
+      if s then dyn[d.id] = { pos = s.pos, rot = s.rot, vel = s.vel, type = d.type } end
+    end
+    up.dyn_list = self.dyn_list
+    up.dynamics = dyn
+  end
+  self.up_state:write(up)
   local intents = self.sup:poll_intents()
   for _, intent in ipairs(intents) do
     self.up_events:append({ intent = intent })
@@ -107,6 +132,8 @@ function BridgeAdapter:pump()
       self.sup:apply_entity(c.id, c.entity)
     elseif c.op == "remove_entity" then
       self.sup:remove_entity(c.id)
+    elseif c.op == "remove_dynamic" then
+      self.sup:remove_dynamic(c.id)
     elseif c.op == "event" then
       self.sup:apply_event(c.name, c.data)
     elseif c.op == "notify" then
@@ -115,7 +142,7 @@ function BridgeAdapter:pump()
   end
   self.down_cmds:ack()
 
-  -- 3) Apply latest-wins state (progression + avatars).
+  -- 3) Apply latest-wins state (progression + avatars + dynamics + vitals).
   local st = self.down_state:read()
   if st then
     self.status = st
@@ -138,11 +165,28 @@ function BridgeAdapter:pump()
         self.spawned[id] = nil
       end
     end
+    -- Client: puppet host-simulated dynamic entities (role is "join" in-game).
+    if self.role ~= "host" and st.dynamics then
+      for id, d in pairs(st.dynamics) do
+        self.sup:apply_dynamic(id, d, d.type)
+      end
+    end
+    -- Remote player vitals (health bars / nameplates).
+    if st.avatar_vitals then
+      for id, v in pairs(st.avatar_vitals) do
+        self.sup:set_avatar_vitals(id, v.hp, v.maxhp)
+      end
+    end
   end
 end
 
 function BridgeAdapter:send_chat(text)
   if self.active then self.up_events:append({ intent = { kind = "event", name = "chat", data = { text = text } } }) end
+end
+
+-- Ask the host for a fresh full snapshot (heal any drift).
+function BridgeAdapter:request_resync()
+  if self.active then self.up_events:append({ intent = { kind = "resync" } }) end
 end
 
 function BridgeAdapter:peer_list()

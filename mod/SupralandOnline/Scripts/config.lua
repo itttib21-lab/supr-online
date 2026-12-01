@@ -16,12 +16,18 @@ return {
 
   -- Replication rates.
   tick_hz = 15,        -- world/progression delta broadcast rate (host)
-  avatar_hz = 30,      -- player transform send rate
-  interp_delay = 0.10, -- remote avatar interpolation buffer (seconds)
+  avatar_hz = 30,      -- player transform + vitals send rate
+  dyn_hz = 20,         -- host-simulated dynamic entity (enemy/physics) stream rate
+  interp_delay = 0.10, -- remote avatar / dynamic interpolation buffer (seconds)
 
   -- World sync.
   spawn_avatars = true,    -- show remote players as character clones
   rescan_interval = 3.0,   -- seconds between scans for newly streamed actors
+
+  -- Reliability.
+  resync_interval = 30,    -- host sends a full keyframe snapshot every N seconds (0=off)
+  reconnect_delay = 2.0,   -- client: base seconds before reconnect attempt (backoff)
+  reconnect_max = 8,       -- client: max reconnect attempts (0 = unlimited)
 
   -- Startup automation (optional).
   auto_host = false,       -- start hosting automatically once in-game

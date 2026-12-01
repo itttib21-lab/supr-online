@@ -36,12 +36,29 @@ local function seed()
   return w
 end
 
+-- Host-simulated enemies patrol ellipses; clients see interpolated puppets.
+local ENEMIES = {
+  enemy_1 = { cx = 320, cy = 250, rx = 120, ry = 70, speed = 0.9, t = 0 },
+  enemy_2 = { cx = 480, cy = 380, rx = 90, ry = 50, speed = 1.3, t = 2 },
+}
+local function enemy_seed()
+  local d = {}
+  for id, e in pairs(ENEMIES) do
+    d[id] = { type = "enemy", pos = { x = e.cx + e.rx, y = e.cy, z = 0 }, rot = { pitch = 0, yaw = 0, roll = 0 }, vel = { x = 0, y = 0, z = 0 } }
+  end
+  return d
+end
+
 local function make_peer(name, is_host)
   local idx = #peers + 1
   local t = is_host and bus:make_host() or bus:make_client()
-  local ad = MockAdapter.new({ id = name:lower(), name = name, world = is_host and seed() or {} })
+  local ad = MockAdapter.new({
+    id = name:lower(), name = name, world = is_host and seed() or {},
+    dynamics = is_host and enemy_seed() or nil,
+    vitals = { hp = 100 - (idx - 1) * 15, maxhp = 100 },
+  })
   ad:set_transform({ pos = { x = 90 + idx * 20, y = 90, z = 0 }, rot = { pitch = 0, yaw = 0, roll = 0 }, vel = { x = 0, y = 0, z = 0 } })
-  local r = Replication.new(t, ad, { tick_hz = 30, avatar_hz = 30 })
+  local r = Replication.new(t, ad, { tick_hz = 30, avatar_hz = 30, dyn_hz = 20, resync_interval = 0 })
   local p = { idx = idx, name = name, t = t, ad = ad, r = r, color = COLORS[((idx - 1) % #COLORS) + 1], host = is_host }
   if is_host then t:listen("*", 7777); r:host() else r:join("host", 7777) end
   peers[#peers + 1] = p
@@ -75,6 +92,14 @@ local function step()
     p.ad:set_transform({ pos = { x = nx, y = ny, z = 0 }, rot = { pitch = 0, yaw = 0, roll = 0 }, vel = { x = (tg.x - xf.pos.x), y = (tg.y - xf.pos.y), z = 0 } })
     p.ad:advance(0.05)
   end
+  -- Host simulates enemy patrols (host-authoritative dynamics).
+  local host = peers[1]
+  for id, e in pairs(ENEMIES) do
+    e.t = e.t + 0.05
+    local x = e.cx + math.cos(e.t * e.speed) * e.rx
+    local y = e.cy + math.sin(e.t * e.speed) * e.ry
+    host.ad:set_dynamic(id, { type = "enemy", pos = { x = x, y = y, z = 0 }, rot = { pitch = 0, yaw = 0, roll = 0 }, vel = { x = 0, y = 0, z = 0 } })
+  end
   -- Pump the engine several sub-steps so messages propagate within a frame.
   for _ = 1, 3 do for _, p in ipairs(peers) do p.r:update() end end
 end
@@ -83,7 +108,18 @@ local function emit()
   local host = peers[1]
   local players = {}
   for _, p in ipairs(peers) do
-    players[#players + 1] = { id = p.r.id or p.name, name = p.name, x = p.ad.transform.pos.x, y = p.ad.transform.pos.y, color = p.color, host = p.host }
+    players[#players + 1] = { id = p.r.id or p.name, name = p.name, x = p.ad.transform.pos.x, y = p.ad.transform.pos.y, color = p.color, host = p.host, hp = p.ad.vitals and p.ad.vitals.hp or 100, maxhp = p.ad.vitals and p.ad.vitals.maxhp or 100 }
+  end
+  -- Host-authoritative enemy positions + whether clients' puppets converged.
+  local enemies = {}
+  for id, e in pairs(ENEMIES) do
+    local d = host.ad.dynamics_seed[id]
+    local synced = true
+    for i = 2, #peers do
+      local puppet = peers[i].ad.dynamics_applied[id]
+      if not puppet or math.abs(puppet.pos.x - d.pos.x) > 40 or math.abs(puppet.pos.y - d.pos.y) > 40 then synced = false end
+    end
+    enemies[#enemies + 1] = { id = id, x = d.pos.x, y = d.pos.y, synced = synced }
   end
   local world = {}
   for id, o in pairs(LAYOUT) do
@@ -99,7 +135,7 @@ local function emit()
   for k, v in pairs(host.r.progression.flags) do if v then abilities[#abilities + 1] = k end end
   table.sort(abilities)
   local state = {
-    players = players, world = world, clients = clients,
+    players = players, world = world, clients = clients, enemies = enemies,
     coins = host.r.progression:count("coins"), abilities = abilities,
     world_count = host.r.world:count(),
     secrets = host.r.progression:members("secrets"),

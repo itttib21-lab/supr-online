@@ -27,6 +27,8 @@ function FileIpcAdapter:ctor(dir)
   self.control = IPC.snapshot(dir .. "/control.json")
   self.avatar_names = {}
   self.avatar_xforms = {}
+  self.avatar_vitals = {}
+  self.dyn_xforms = {}       -- client puppets: id -> { pos, rot, type }
   self.progression_state = nil
   self.pid = "bridge"
   self.pname = "Player"
@@ -79,6 +81,7 @@ end
 function FileIpcAdapter:despawn_avatar(id)
   self.avatar_names[id] = nil
   self.avatar_xforms[id] = nil
+  self.avatar_vitals[id] = nil
 end
 function FileIpcAdapter:apply_progression(state)
   self.progression_state = state
@@ -88,6 +91,35 @@ function FileIpcAdapter:apply_event(name, data)
 end
 function FileIpcAdapter:notify(text)
   self.down_cmds:append({ op = "notify", text = text })
+end
+
+-- Dynamic entities: host reads poses the mod sampled; client puppets go back down.
+function FileIpcAdapter:enumerate_dynamics()
+  local s = self.up_state:read()
+  if s and s.dyn_list then return s.dyn_list end
+  return {}
+end
+function FileIpcAdapter:sample_dynamic(id)
+  local s = self.up_state:read()
+  if s and s.dynamics and s.dynamics[id] then return s.dynamics[id] end
+  return nil
+end
+function FileIpcAdapter:apply_dynamic(id, xf, etype)
+  self.dyn_xforms[id] = { pos = xf.pos, rot = xf.rot, type = etype }
+end
+function FileIpcAdapter:remove_dynamic(id)
+  self.dyn_xforms[id] = nil
+  self.down_cmds:append({ op = "remove_dynamic", id = id })
+end
+
+-- Vitals: local player health up; remote avatar health down.
+function FileIpcAdapter:sample_local_vitals()
+  local s = self.up_state:read()
+  if s and s.vitals then return s.vitals end
+  return nil
+end
+function FileIpcAdapter:set_avatar_vitals(id, hp, maxhp)
+  self.avatar_vitals[id] = { hp = hp, maxhp = maxhp }
 end
 
 -- Called once per bridge tick to publish latest-wins state to the mod.
@@ -103,6 +135,8 @@ function FileIpcAdapter:flush(session)
     rtt = session and session.stats.rtt or nil,
     names = self.avatar_names,
     avatars = self.avatar_xforms,
+    avatar_vitals = self.avatar_vitals,
+    dynamics = self.dyn_xforms,
     progression = self.progression_state,
   })
   self.down_cmds:compact(512)

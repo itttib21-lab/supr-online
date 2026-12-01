@@ -10,8 +10,8 @@ local json = require("util.json")
 
 local Protocol = {}
 
-Protocol.VERSION = 1          -- bump on breaking wire changes
-Protocol.MOD_VERSION = "0.1.0"
+Protocol.VERSION = 2          -- bump on breaking wire changes
+Protocol.MOD_VERSION = "0.2.0"
 Protocol.MAX_FRAME = 8 * 1024 * 1024 -- 8 MiB hard cap (anti-corruption / abuse)
 
 -- Message types. Direction noted: C->H client to host, H->C host to client,
@@ -24,6 +24,8 @@ Protocol.MSG = {
   INTENT   = "intent",   -- C->H  request a world/progression mutation
   DELTA    = "delta",    -- H->C  world/progression changes since a revision
   AVATAR   = "avatar",   -- P->P  player transform sample (relayed by host)
+  DYN      = "dyn",      -- H->C  host-simulated dynamic entity transforms (batch)
+  RESYNC   = "resync",   -- C->H  request a fresh full snapshot
   EVENT    = "event",    -- H->C  one-shot gameplay event (sound, cutscene, ...)
   CHAT     = "chat",     -- P->P  text chat (relayed by host)
   PING     = "ping",     -- both  keepalive / RTT probe

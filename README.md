@@ -20,11 +20,15 @@ Supraland — одиночная игра на Unreal Engine 4.26 без вст�
 - **Хост-авторитет.** Один игрок — хост, его мир главный. Друзья подключаются к
   его IP в Radmin VPN.
 - **Синхронизация мира.** Двери, сундуки, монеты, переключатели, разрушаемые
-  объекты, враги и подвижные блоки синхронизируются между всеми.
+  объекты, лифты, ключи и чекпоинты синхронизируются между всеми.
+- **Враги и физические блоки.** Хост симулирует ИИ/физику и стримит позиции;
+  друзья видят их как интерполированные «марионетки» (полная синхронизация).
 - **Общий прогресс.** Способности, открытия и (опционально) монеты объединяются
   через конфликт-устойчивые структуры (CRDT), так что прогресс друзей складывается.
-- **Персонажи друзей.** Вы видите друзей как клонов персонажа, с плавной
-  интерполяцией движения.
+- **Персонажи друзей + здоровье.** Вы видите друзей как клонов персонажа с плавной
+  интерполяцией движения и показателями здоровья.
+- **Надёжность.** Авто-переподключение при обрыве и периодический полный снимок
+  мира (`so.resync`) устраняют любой дрейф синхронизации.
 - **Чат, список игроков, статус, пинг.**
 
 ### Как это работает (важно)
@@ -37,7 +41,7 @@ Radmin VPN. Мод внутри игры читает/пишет объекты 
 мостом через локальный файловый «почтовый ящик». **Ничего компилировать не нужно**
 (готовый рантайм моста собирается скриптом или берётся из Releases).
 
-Сетевое ядро синхронизации **полностью покрыто тестами** (28 тестов, включая
+Сетевое ядро синхронизации **полностью покрыто тестами** (35 тестов, включая
 реальный TCP, снимок мира из 2000 объектов и сходимость 5 игроков). См.
 [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md) — что проверено, а что требует
 калибровки под вашу версию игры.
@@ -88,12 +92,16 @@ and no anti-cheat. This mod adds host-and-friends co-op:
 
 - **Host-authoritative.** One player hosts; their world is the source of truth.
   Friends connect to the host's Radmin VPN IP.
-- **World sync.** Doors, chests, coins, switches, breakables, enemies, and movable
-  blocks replicate to everyone.
+- **World sync.** Doors, chests, coins, switches, breakables, elevators, keys, and
+  checkpoints replicate to everyone.
+- **Enemies & physics blocks.** The host simulates AI/physics and streams
+  transforms; friends see interpolated puppets (full synchronization).
 - **Shared progression.** Abilities, discoveries, and (optionally) coins pool via
   conflict-free CRDTs, so friends' progress combines deterministically.
-- **Friend avatars.** Remote players render as character clones with smooth
-  interpolation.
+- **Friend avatars + health.** Remote players render as character clones with
+  smooth interpolation and health vitals.
+- **Reliability.** Auto-reconnect on drops and periodic full-world keyframes
+  (`so.resync`) heal any sync drift.
 - **Chat, player list, status, ping.**
 
 ### How it works (important)
@@ -105,7 +113,7 @@ The in-game mod reads/writes UE4 actors and exchanges state with the bridge over
 local file mailbox. **No C++ compilation is required** (the bridge runtime is
 built by a script or downloaded from Releases).
 
-The sync core is **fully tested** (28 tests, including real TCP, a 2000-object
+The sync core is **fully tested** (35 tests, including real TCP, a 2000-object
 world snapshot, and 5-player convergence). See [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md)
 for what is verified vs. what needs per-version calibration.
 
@@ -164,9 +172,9 @@ docs/                     setup, architecture, protocol, limitations
 
 ```bash
 make toolchain     # build local Lua 5.4 + LuaSocket (Linux/macOS)
-make test          # unit + loopback integration (25 tests)
-make test-tcp      # real TCP + companion bridge integration (3 tests)
-make test-all      # everything (28 tests)
+make test          # unit + loopback integration (31 tests)
+make test-tcp      # real TCP + companion bridge integration (4 tests)
+make test-all      # everything (35 tests)
 make sim           # headless 5-player co-op demo over real TCP
 make package       # build a release zip
 ```

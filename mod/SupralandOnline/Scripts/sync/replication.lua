@@ -1,13 +1,15 @@
 -- Replication engine: the host-authoritative co-op session.
 --
 -- Roles:
---   HOST   owns world + progression truth. Accepts clients, handshakes, sends a
---          full snapshot on join, validates client intents, applies them, and
---          broadcasts world deltas + merged progression every tick. Relays
---          avatars and one-shot events between peers.
+--   HOST   owns world + progression truth AND simulates dynamic entities
+--          (enemies, physics blocks). Accepts clients, handshakes, sends a full
+--          snapshot on join, validates client intents, applies them, and
+--          broadcasts world deltas + merged progression every tick. Streams
+--          dynamic-entity transforms and relays avatars / events between peers.
 --   CLIENT connects, handshakes, receives snapshot + deltas and pushes them into
---          the game via the adapter. Samples its own transform and local intents
---          and sends them to the host. Renders remote avatars with interpolation.
+--          the game via the adapter. Samples its own transform + vitals and local
+--          intents and sends them to the host. Renders remote avatars and dynamic
+--          entities as interpolated puppets. Auto-reconnects if the link drops.
 --
 -- The engine is transport-agnostic (Tcp or Loopback) and game-agnostic (any
 -- GameAdapter), so it is fully unit/integration testable headless.
@@ -15,6 +17,7 @@ local Protocol = require("net.protocol")
 local World = require("sync.world")
 local Progression = require("sync.progression")
 local Avatar = require("sync.avatar")
+local Dynamics = require("sync.dynamics")
 local Log = require("util.log")
 
 local MSG = Protocol.MSG
@@ -31,6 +34,7 @@ function Replication.new(transport, adapter, opts)
   self.running = false
   self.tick_hz = opts.tick_hz or 15
   self.avatar_hz = opts.avatar_hz or 30
+  self.dyn_hz = opts.dyn_hz or 20
   self.id = nil                   -- local player id (assigned)
   self.name = adapter:local_player_name()
   self.world = World.new()
@@ -41,9 +45,27 @@ function Replication.new(transport, adapter, opts)
   self.host_conn = nil            -- client: conn id of host (1)
   self.last_tick = 0
   self.last_avatar = 0
+  self.last_dyn = 0
+  self.last_dyn_scan = 0
   self.last_prog_version = -1
   self.stats = { intents = 0, deltas = 0, snapshots = 0, rtt = nil }
   self._pending_ping = nil
+  -- Dynamic entities (host-authoritative simulation).
+  self.dyn_ids = {}               -- host: set of dynamic entity ids
+  self.dyn_types = {}             -- host: id -> type tag
+  self.dyn_removed_pending = {}   -- host: removals to broadcast
+  self.dynamics = Dynamics.new(opts)   -- client: interpolation buffers
+  self.dyn_scan_interval = opts.dyn_scan_interval or 3.0
+  -- Periodic keyframe resync (host) to heal any drift.
+  self.resync_interval = opts.resync_interval or 30
+  self.last_resync = 0
+  -- Auto-reconnect (client).
+  self.reconnect = nil            -- { addr, port } when enabled
+  self.reconnect_delay = opts.reconnect_delay or 2.0
+  self.reconnect_max = opts.reconnect_max or 8   -- 0 = unlimited
+  self._reconnect_at = nil
+  self._reconnect_attempts = 0
+  self._clean_stop = false
   return self
 end
 
@@ -62,13 +84,17 @@ function Replication:host()
   end
   self.world:take_delta() -- consume initial dirty marks; snapshot carries state
   self.progression:merge(self.adapter:read_progression())
+  self:_refresh_dynamics()
   self.running = true
+  self.last_resync = self.adapter:now()
   Log.info("hosting as", self.id, "with", self.world:count(), "world entities")
   return true
 end
 
 function Replication:join(addr, port)
   self.role = "client"
+  self.reconnect = { addr = addr, port = port }
+  self._clean_stop = false
   local ok, err = self.transport:connect(addr, port)
   if not ok then return nil, err end
   self.running = true
@@ -77,6 +103,7 @@ function Replication:join(addr, port)
 end
 
 function Replication:stop()
+  self._clean_stop = true
   if self.running and self.role == "client" and self.host_conn then
     pcall(function() self.transport:send(self.host_conn, { t = MSG.BYE }) end)
   end
@@ -89,8 +116,13 @@ end
 -- ---------------------------------------------------------------------------
 
 function Replication:update()
-  if not self.running then return end
   local now = self.adapter:now()
+
+  -- Offline client: try to reconnect on schedule.
+  if not self.running then
+    self:_maybe_reconnect(now)
+    return
+  end
 
   -- 1) Pump transport and handle events.
   local events = self.transport:poll()
@@ -108,7 +140,7 @@ function Replication:update()
   -- 2) Local intents (player actions / detected world changes).
   self:_pump_intents()
 
-  -- 3) Periodic avatar sampling.
+  -- 3) Periodic avatar sampling (movement + vitals).
   if now - self.last_avatar >= 1 / self.avatar_hz then
     self.last_avatar = now
     self:_send_avatar(now)
@@ -120,7 +152,28 @@ function Replication:update()
     self:_broadcast_delta()
   end
 
-  -- 5) Render remote avatars.
+  -- 5) Host: stream dynamic entity transforms; client: render puppets.
+  if self.role == "host" then
+    if now - self.last_dyn_scan >= self.dyn_scan_interval then
+      self.last_dyn_scan = now
+      self:_refresh_dynamics()
+    end
+    if now - self.last_dyn >= 1 / self.dyn_hz then
+      self.last_dyn = now
+      self:_broadcast_dynamics(now)
+    end
+    -- Periodic keyframe snapshot to heal drift.
+    if self.resync_interval > 0 and now - self.last_resync >= self.resync_interval then
+      self.last_resync = now
+      self:_send_keyframe_all(now)
+    end
+  else
+    self.dynamics:render(now, function(id, xf, etype)
+      self.adapter:apply_dynamic(id, xf, etype)
+    end)
+  end
+
+  -- 6) Render remote avatars.
   self:_render_avatars(now)
 end
 
@@ -151,9 +204,44 @@ function Replication:_on_disconnected(conn, reason)
       Log.info("peer left:", peer.id, reason)
     end
   else
-    self.adapter:notify("Disconnected from host: " .. tostring(reason))
-    Log.warn("disconnected from host:", reason)
+    self.host_conn = nil
     self.running = false
+    -- Drop remote proxies; a fresh snapshot will rebuild them on reconnect.
+    for id in pairs(self.avatars) do self.adapter:despawn_avatar(id) end
+    self.avatars = {}
+    self.names = {}
+    self.dynamics = Dynamics.new({ interp_delay = self.dynamics.interp_delay })
+    if self.reconnect and not self._clean_stop then
+      if self.reconnect_max == 0 or self._reconnect_attempts < self.reconnect_max then
+        local delay = self.reconnect_delay * math.min(2 ^ self._reconnect_attempts, 8)
+        self._reconnect_at = self.adapter:now() + delay
+        self.adapter:notify("Connection lost — reconnecting in " .. string.format("%.0f", delay) .. "s...")
+        Log.warn("disconnected; reconnect scheduled:", reason)
+      else
+        self.adapter:notify("Disconnected from host (reconnect limit reached)")
+      end
+    else
+      self.adapter:notify("Disconnected from host: " .. tostring(reason))
+      Log.warn("disconnected from host:", reason)
+    end
+  end
+end
+
+function Replication:_maybe_reconnect(now)
+  if self.role ~= "client" or not self.reconnect or self._clean_stop then return end
+  if not self._reconnect_at or now < self._reconnect_at then return end
+  self._reconnect_at = nil
+  self._reconnect_attempts = self._reconnect_attempts + 1
+  local ok = self.transport:connect(self.reconnect.addr, self.reconnect.port)
+  if ok then
+    self.running = true
+    self.adapter:notify("Reconnecting to host (attempt " .. self._reconnect_attempts .. ")...")
+    Log.info("reconnect attempt", self._reconnect_attempts)
+  elseif self.reconnect_max == 0 or self._reconnect_attempts < self.reconnect_max then
+    local delay = self.reconnect_delay * math.min(2 ^ self._reconnect_attempts, 8)
+    self._reconnect_at = now + delay
+  else
+    self.adapter:notify("Could not reconnect to host")
   end
 end
 
@@ -186,12 +274,7 @@ function Replication:_host_message(conn, msg)
     self.names[id] = name
     -- Accept + full state.
     self.transport:send(conn, Protocol.welcome(id, self.name, self.tick_hz))
-    self.transport:send(conn, {
-      t = MSG.SNAPSHOT,
-      world = self.world:snapshot(),
-      progression = self.progression:state(),
-      names = self.names,
-    })
+    self.transport:send(conn, self:_build_snapshot(self.adapter:now()))
     self.stats.snapshots = self.stats.snapshots + 1
     -- Tell everyone (including the newcomer) about the new peer.
     self.transport:broadcast({ t = MSG.EVENT, name = "peer_join", data = { id = id, name = name } })
@@ -211,6 +294,14 @@ function Replication:_host_message(conn, msg)
     self:_ingest_avatar(msg)
     self.transport:broadcast(msg, conn) -- relay to the other clients
 
+  elseif t == MSG.RESYNC then
+    local peer = self.peers[conn]
+    if not peer then return end
+    local snap = self:_build_snapshot(self.adapter:now())
+    snap.keyframe = true
+    self.transport:send(conn, snap)
+    self.stats.snapshots = self.stats.snapshots + 1
+
   elseif t == MSG.CHAT then
     local peer = self.peers[conn]
     if not peer then return end
@@ -224,6 +315,31 @@ function Replication:_host_message(conn, msg)
   elseif t == MSG.BYE then
     self.transport:close_conn(conn, "client bye")
   end
+end
+
+-- Build a full snapshot (world + progression + names + current dynamic poses).
+function Replication:_build_snapshot(now)
+  local dynsnap = {}
+  for id in pairs(self.dyn_ids) do
+    local s = self.adapter:sample_dynamic(id)
+    if s then dynsnap[id] = { pos = s.pos, rot = s.rot, vel = s.vel, type = self.dyn_types[id] } end
+  end
+  return {
+    t = MSG.SNAPSHOT,
+    world = self.world:snapshot(),
+    progression = self.progression:state(),
+    names = self.names,
+    dynamics = dynsnap,
+    dyn_ts = now,
+  }
+end
+
+function Replication:_send_keyframe_all(now)
+  if next(self.peers) == nil then return end
+  local snap = self:_build_snapshot(now)
+  snap.keyframe = true
+  self.transport:broadcast(snap)
+  self.stats.snapshots = self.stats.snapshots + 1
 end
 
 -- Host applies a validated intent. `node` is the originating player id; `conn`
@@ -271,6 +387,50 @@ function Replication:_broadcast_delta()
   end
 end
 
+-- ---- Dynamic entities (host) ----
+
+function Replication:_refresh_dynamics()
+  local list = self.adapter:enumerate_dynamics()
+  local seen = {}
+  for _, d in ipairs(list or {}) do
+    seen[d.id] = true
+    if not self.dyn_ids[d.id] then
+      self.dyn_ids[d.id] = true
+      self.dyn_types[d.id] = d.type
+    end
+  end
+  for id in pairs(self.dyn_ids) do
+    if not seen[id] then
+      self.dyn_ids[id] = nil
+      self.dyn_types[id] = nil
+      self.dyn_removed_pending[#self.dyn_removed_pending + 1] = id
+    end
+  end
+end
+
+function Replication:_broadcast_dynamics(now)
+  local ents = {}
+  local any = false
+  for id in pairs(self.dyn_ids) do
+    local s = self.adapter:sample_dynamic(id)
+    if s then
+      ents[id] = { pos = s.pos, rot = s.rot, vel = s.vel, type = self.dyn_types[id] }
+      any = true
+    else
+      self.dyn_ids[id] = nil
+      self.dyn_types[id] = nil
+      self.dyn_removed_pending[#self.dyn_removed_pending + 1] = id
+    end
+  end
+  local removed = self.dyn_removed_pending
+  if not any and #removed == 0 then return end
+  self.transport:broadcast({
+    t = MSG.DYN, ts = now, ents = ents,
+    removed = (#removed > 0) and removed or nil,
+  })
+  self.dyn_removed_pending = {}
+end
+
 -- ---- CLIENT ----
 
 function Replication:_client_message(conn, msg)
@@ -279,6 +439,7 @@ function Replication:_client_message(conn, msg)
     self.id = msg.id
     self.progression.node = msg.id
     self.names[msg.id] = self.name
+    self._reconnect_attempts = 0
     self.adapter:notify("Joined host " .. tostring(msg.host) .. " as " .. msg.id)
     Log.info("welcomed as", msg.id)
 
@@ -286,6 +447,7 @@ function Replication:_client_message(conn, msg)
     self.adapter:notify("Join rejected: " .. tostring(msg.reason))
     Log.error("join rejected:", msg.reason)
     self.running = false
+    self._clean_stop = true
     self.transport:close_conn(conn, "rejected")
 
   elseif t == MSG.SNAPSHOT then
@@ -295,11 +457,19 @@ function Replication:_client_message(conn, msg)
     if self.progression:merge(msg.progression) then
       self.adapter:apply_progression(self.progression:state())
     end
+    -- Seed dynamic entity poses.
+    if msg.dynamics then
+      for id, s in pairs(msg.dynamics) do
+        self.dynamics:seed(msg.dyn_ts or self.adapter:now(), id, s, s.type)
+      end
+    end
     -- Spawn avatars for everyone already present.
     for id, n in pairs(self.names) do
       if id ~= self.id then self:_ensure_avatar(id, n) end
     end
-    self.adapter:notify("World synced (" .. self.world:count() .. " entities)")
+    if not msg.keyframe then
+      self.adapter:notify("World synced (" .. self.world:count() .. " entities)")
+    end
     Log.info("snapshot applied:", self.world:count(), "entities")
 
   elseif t == MSG.DELTA then
@@ -307,6 +477,19 @@ function Replication:_client_message(conn, msg)
     self:_apply_world_changes(changes)
     if msg.progression and self.progression:merge(msg.progression) then
       self.adapter:apply_progression(self.progression:state())
+    end
+
+  elseif t == MSG.DYN then
+    if msg.ents then
+      for id, s in pairs(msg.ents) do
+        self.dynamics:ingest(msg.ts, id, s, s.type)
+      end
+    end
+    if msg.removed then
+      for _, id in ipairs(msg.removed) do
+        self.dynamics:remove(id)
+        self.adapter:remove_dynamic(id)
+      end
     end
 
   elseif t == MSG.AVATAR then
@@ -344,6 +527,7 @@ function Replication:_client_message(conn, msg)
   elseif t == MSG.BYE then
     self.adapter:notify("Host closed the session")
     self.running = false
+    self._clean_stop = true
   end
 end
 
@@ -373,11 +557,18 @@ function Replication:_ingest_avatar(msg)
   if not msg.id or msg.id == self.id then return end
   local av = self:_ensure_avatar(msg.id, self.names[msg.id])
   av:push({ pos = msg.pos, rot = msg.rot, vel = msg.vel, t = msg.ts })
+  if msg.hp ~= nil and self.adapter.set_avatar_vitals then
+    self.adapter:set_avatar_vitals(msg.id, msg.hp, msg.maxhp)
+  end
 end
 
 function Replication:_send_avatar(now)
   local xf = self.adapter:sample_local_transform()
   local msg = { t = MSG.AVATAR, id = self.id, pos = xf.pos, rot = xf.rot, vel = xf.vel, ts = now }
+  if self.adapter.sample_local_vitals then
+    local v = self.adapter:sample_local_vitals()
+    if v then msg.hp = v.hp; msg.maxhp = v.maxhp end
+  end
   if self.role == "host" then
     self.transport:broadcast(msg)
   elseif self.host_conn then
@@ -400,7 +591,10 @@ function Replication:_pump_intents()
   local intents = self.adapter:poll_intents()
   if not intents or #intents == 0 then return end
   for _, intent in ipairs(intents) do
-    if self.role == "host" then
+    if intent.kind == "resync" then
+      -- Client asks the host for a fresh keyframe snapshot.
+      if self.role == "client" then self:request_resync() end
+    elseif self.role == "host" then
       -- Host applies its own actions directly to authoritative state.
       self:_apply_intent(intent, self.id, nil)
     elseif self.host_conn then
@@ -434,6 +628,15 @@ function Replication:ping()
     self._pending_ping = self.adapter:now()
     self.transport:send(self.host_conn, { t = MSG.PING, ts = self._pending_ping })
   end
+end
+
+-- Client: ask the host for a fresh full snapshot (heal drift on demand).
+function Replication:request_resync()
+  if self.role == "client" and self.host_conn then
+    self.transport:send(self.host_conn, { t = MSG.RESYNC })
+    return true
+  end
+  return false
 end
 
 function Replication:peer_list()

@@ -12,6 +12,7 @@ require("test_world")
 require("test_progression")
 require("test_avatar")
 require("test_integration")
+require("test_fullsync")
 
 print("== unit + loopback integration tests ==")
 local ok = H.run()

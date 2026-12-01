@@ -21,6 +21,11 @@ function MockAdapter:ctor(opts)
   self.events = {}                        -- list of {name, data}
   self.notifications = {}
   self.intent_queue = {}
+  -- Dynamic entities (host simulates) + vitals.
+  self.dynamics_seed = opts.dynamics or {}   -- id -> { type, pos, rot, vel }
+  self.dynamics_applied = {}                 -- id -> last puppet transform
+  self.dynamics_removed = {}                 -- id -> true
+  self.vitals = opts.vitals or nil           -- { hp, maxhp }
   -- Initialize applied world from seed so client mirrors start consistent.
   for id, e in pairs(self.world_seed) do
     self.applied[id] = { type = e.type, props = e.props }
@@ -59,6 +64,35 @@ end
 function MockAdapter:remove_entity(id)
   self.applied[id] = nil
   self.removed[id] = true
+end
+
+-- Dynamic entities: host samples from dynamics_seed; client records puppets.
+function MockAdapter:enumerate_dynamics()
+  local out = {}
+  for id, d in pairs(self.dynamics_seed) do out[#out + 1] = { id = id, type = d.type } end
+  return out
+end
+function MockAdapter:sample_dynamic(id)
+  local d = self.dynamics_seed[id]
+  if not d then return nil end
+  return { pos = d.pos, rot = d.rot, vel = d.vel }
+end
+function MockAdapter:set_dynamic(id, d) self.dynamics_seed[id] = d end
+function MockAdapter:apply_dynamic(id, xf, etype)
+  self.dynamics_applied[id] = { pos = xf.pos, rot = xf.rot, type = etype }
+  self.dynamics_removed[id] = nil
+end
+function MockAdapter:remove_dynamic(id)
+  self.dynamics_applied[id] = nil
+  self.dynamics_removed[id] = true
+end
+
+-- Vitals.
+function MockAdapter:sample_local_vitals() return self.vitals end
+function MockAdapter:set_vitals(v) self.vitals = v end
+function MockAdapter:set_avatar_vitals(id, hp, maxhp)
+  if not self.avatars[id] then self.avatars[id] = { name = id } end
+  self.avatars[id].vitals = { hp = hp, maxhp = maxhp }
 end
 
 function MockAdapter:read_progression() return self._progression_seed or {} end

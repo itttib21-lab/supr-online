@@ -68,6 +68,22 @@ function GameAdapter:read_entity(_id) return nil end
 function GameAdapter:apply_entity(_id, _entity) end
 function GameAdapter:remove_entity(_id) end
 
+-- Dynamic entities (host simulates; clients puppet). Optional.
+--   :enumerate_dynamics()   -> list of { id, type }  (host)
+--   :sample_dynamic(id)     -> { pos, rot, vel } | nil  (host)
+--   :apply_dynamic(id, xform, type)   (client puppet)
+--   :remove_dynamic(id)               (client cleanup)
+function GameAdapter:enumerate_dynamics() return {} end
+function GameAdapter:sample_dynamic(_id) return nil end
+function GameAdapter:apply_dynamic(_id, _xform, _type) end
+function GameAdapter:remove_dynamic(_id) end
+
+-- Player vitals (health), piggybacked on the avatar channel. Optional.
+--   :sample_local_vitals()  -> { hp, maxhp } | nil
+--   :set_avatar_vitals(id, hp, maxhp)
+function GameAdapter:sample_local_vitals() return nil end
+function GameAdapter:set_avatar_vitals(_id, _hp, _maxhp) end
+
 function GameAdapter:read_progression() return {} end
 function GameAdapter:apply_progression(_state) end
 

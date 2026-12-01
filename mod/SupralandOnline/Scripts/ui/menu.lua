@@ -23,6 +23,7 @@ local HELP = {
   "so.join <ip> [port]   join a friend's Radmin IP (26.x.x.x)",
   "so.leave              leave / stop session",
   "so.status             session status + peers",
+  "so.resync             request a fresh full world snapshot",
   "so.chat <text>        send chat",
   "so.name <name>        set display name",
   "so.set <key> <value>  change config live",
@@ -56,6 +57,8 @@ function Menu.register(controller)
       controller.leave()
     elseif sub == "status" then
       controller.status()
+    elseif sub == "resync" then
+      controller.resync()
     elseif sub == "chat" or sub == "say" then
       controller.chat(join_args(parts, 3))
     elseif sub == "name" then

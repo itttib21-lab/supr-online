@@ -41,6 +41,9 @@ function SupralandAdapter:ctor(opts)
   self.tracked = {}          -- id -> { actor, cat, last_props }
   self.actor_index = {}      -- id -> { actor, cat }  (client lookup)
   self.avatar_actors = {}    -- player id -> proxy actor
+  self.avatar_vitals = {}    -- player id -> { hp, maxhp }
+  self.dyn_index = {}        -- id -> { actor, cat }  (dynamic entities)
+  self.dyn_puppeted = {}     -- id -> true  (client: already neutered for puppeting)
   self.intent_queue = {}
   self.last_scan = 0
   self.rescan_interval = self.config.rescan_interval or 3.0
@@ -147,7 +150,8 @@ function SupralandAdapter:_scan()
   for _, actor in ipairs(actors) do
     local cname = UE.class_name(actor)
     local cat = self.bindings.match_category(cname)
-    if cat then
+    -- dynamic_only categories (pure transform sync) skip the discrete channel.
+    if cat and not cat.dynamic_only then
       local id = UE.full_name(actor)
       if id then
         found[id] = { actor = actor, cat = cat }
@@ -155,6 +159,90 @@ function SupralandAdapter:_scan()
     end
   end
   return found
+end
+
+-- ---- dynamic entities (host simulates; clients puppet) ----
+
+function SupralandAdapter:enumerate_dynamics()
+  local out = {}
+  UE.on_game_thread(function()
+    local seen = {}
+    for _, actor in ipairs(UE.all_actors()) do
+      local cname = UE.class_name(actor)
+      local cat = self.bindings.match_category(cname)
+      if cat and cat.dynamic then
+        local id = UE.full_name(actor)
+        if id then
+          seen[id] = true
+          self.dyn_index[id] = { actor = actor, cat = cat }
+          out[#out + 1] = { id = id, type = cat.type }
+        end
+      end
+    end
+    -- Drop stale entries.
+    for id in pairs(self.dyn_index) do
+      if not seen[id] then self.dyn_index[id] = nil; self.dyn_puppeted[id] = nil end
+    end
+  end)
+  return out
+end
+
+function SupralandAdapter:sample_dynamic(id)
+  local info = self.dyn_index[id]
+  if not info or not UE.is_valid(info.actor) then return nil end
+  local pos = UE.get_location(info.actor)
+  if not pos then return nil end
+  return {
+    pos = pos,
+    rot = UE.get_rotation(info.actor) or { pitch = 0, yaw = 0, roll = 0 },
+    vel = UE.get_velocity(info.actor) or { x = 0, y = 0, z = 0 },
+  }
+end
+
+-- Client: position a dynamic puppet. On first apply, neuter local simulation
+-- (AI / physics) so the network transform drives it instead of fighting it.
+function SupralandAdapter:apply_dynamic(id, xf, _etype)
+  UE.on_game_thread(function()
+    local info = self.dyn_index[id]
+    if not info or not UE.is_valid(info.actor) then
+      -- Try to locate it (may have streamed in since the last enumeration).
+      self:enumerate_dynamics()
+      info = self.dyn_index[id]
+      if not info or not UE.is_valid(info.actor) then return end
+    end
+    local actor = info.actor
+    if not self.dyn_puppeted[id] then
+      self.dyn_puppeted[id] = true
+      pcall(function() actor:DetachFromControllerPendingDestroy() end) -- stop AI input
+      pcall(function()
+        local root = actor.RootComponent
+        if root then root:SetSimulatePhysics(false) end
+      end)
+      pcall(function() actor:SetActorEnableCollision(true) end)
+    end
+    if xf.pos then UE.set_location(actor, xf.pos) end
+    if xf.rot then UE.set_rotation(actor, xf.rot) end
+  end)
+end
+
+function SupralandAdapter:remove_dynamic(id)
+  -- Stop puppeting; discrete death/removal is handled by the world channel.
+  self.dyn_puppeted[id] = nil
+end
+
+-- ---- player vitals ----
+
+function SupralandAdapter:sample_local_vitals()
+  local pawn = UE.player_pawn()
+  if not pawn then return nil end
+  local hp = UE.read_prop(pawn, "Health")
+  if type(hp) ~= "number" then return nil end
+  local maxhp = UE.read_prop(pawn, "MaxHealth")
+  return { hp = hp, maxhp = type(maxhp) == "number" and maxhp or hp }
+end
+
+function SupralandAdapter:set_avatar_vitals(id, hp, maxhp)
+  self.avatar_vitals[id] = { hp = hp, maxhp = maxhp }
 end
 
 function SupralandAdapter:enumerate_world()

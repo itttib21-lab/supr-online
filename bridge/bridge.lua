@@ -74,6 +74,9 @@ local function start_session(ctrl)
   local transport = TcpTransport.new()
   session = Replication.new(transport, adapter, {
     tick_hz = ctrl.tick_hz or 15, avatar_hz = ctrl.avatar_hz or 30,
+    dyn_hz = ctrl.dyn_hz or 20, interp_delay = ctrl.interp_delay or 0.10,
+    resync_interval = ctrl.resync_interval or 30,
+    reconnect_delay = ctrl.reconnect_delay or 2.0, reconnect_max = ctrl.reconnect_max or 8,
   })
   if ctrl.role == "host" then
     local ok, err = transport:listen(ctrl.bind or "0.0.0.0", ctrl.port or 27015)

@@ -56,12 +56,27 @@ function drawPlayer(pl, idx) {
   if (idx === selected) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(pl.x, pl.y, 15, 0, 7); ctx.stroke(); }
   ctx.fillStyle = "#0e1116"; ctx.font = "bold 10px sans-serif"; ctx.textAlign = "center";
   ctx.fillText(pl.host ? "★" : idx, pl.x, pl.y + 3.5);
-  label(pl.name + (pl.host ? " (host)" : ""), pl.x, pl.y - 18, "#e6edf3");
+  label(pl.name + (pl.host ? " (host)" : ""), pl.x, pl.y - 24, "#e6edf3");
+  // Health bar (vitals synced over the avatar channel).
+  const hp = pl.hp == null ? 100 : pl.hp, maxhp = pl.maxhp || 100;
+  const bw = 30, bx = pl.x - bw / 2, by = pl.y - 20;
+  ctx.fillStyle = "#2a323d"; ctx.fillRect(bx, by, bw, 4);
+  ctx.fillStyle = hp > 50 ? "#06d6a0" : hp > 25 ? "#ffd166" : "#ef476f";
+  ctx.fillRect(bx, by, bw * Math.max(0, Math.min(1, hp / maxhp)), 4);
+}
+function drawEnemy(e) {
+  // Host-simulated enemy; green ring when every client's puppet has converged.
+  ctx.beginPath(); ctx.moveTo(e.x, e.y - 9); ctx.lineTo(e.x + 8, e.y + 7); ctx.lineTo(e.x - 8, e.y + 7); ctx.closePath();
+  ctx.fillStyle = "#ef476f"; ctx.shadowColor = "#ef476f"; ctx.shadowBlur = 10; ctx.fill(); ctx.shadowBlur = 0;
+  ctx.strokeStyle = e.synced ? "#06d6a0" : "#ffd166"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(e.x, e.y, 13, 0, 7); ctx.stroke();
+  label("enemy", e.x, e.y + 24, "#9aa7b4");
 }
 function render() {
   if (!state) return;
   ctx.clearRect(0, 0, W, H); drawGrid();
   (state.world || []).forEach(drawObject);
+  (state.enemies || []).forEach(drawEnemy);
   (state.players || []).forEach((pl, i) => drawPlayer(pl, i + 1));
   // panels
   $("coins").textContent = state.coins || 0;

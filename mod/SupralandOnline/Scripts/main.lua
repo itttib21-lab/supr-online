@@ -125,6 +125,12 @@ function controller.chat(text)
   M.bridge:send_chat(text)
 end
 
+function controller.resync()
+  if not M.bridge then Log.warn("not in a session") return end
+  M.bridge:request_resync()
+  Log.info("Requested a fresh world snapshot from the host.")
+end
+
 function controller.set_name(name)
   if not name or name == "" then return end
   config.player_name = name
