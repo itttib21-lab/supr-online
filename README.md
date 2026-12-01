@@ -29,7 +29,11 @@ Supraland — одиночная игра на Unreal Engine 4.26 без вст�
   интерполяцией движения и показателями здоровья.
 - **Надёжность.** Авто-переподключение при обрыве и периодический полный снимок
   мира (`so.resync`) устраняют любой дрейф синхронизации.
-- **Чат, список игроков, статус, пинг.**
+- **Точная синхронизация (v0.4.0).** Синхронизация часов хоста (NTP-подобная) —
+  плавная интерполяция даже когда часы машин расходятся; адаптивный буфер под
+  джиттер сети; авто-замер пинга/джиттера; отсечение неизменившихся позиций
+  (экономия трафика) с кейфрейм-heartbeat; валидация интентов + rate-limit на хосте.
+- **Чат, список игроков, статус, пинг, качество синка.**
 
 ### Как это работает (важно)
 
@@ -41,7 +45,7 @@ Radmin VPN. Мод внутри игры читает/пишет объекты 
 мостом через локальный файловый «почтовый ящик». **Ничего компилировать не нужно**
 (готовый рантайм моста собирается скриптом или берётся из Releases).
 
-Сетевое ядро синхронизации **полностью покрыто тестами** (40 тестов, включая
+Сетевое ядро синхронизации **полностью покрыто тестами** (47 тестов, включая
 реальный TCP, снимок мира из 2000 объектов и сходимость 5 игроков). См.
 [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md) — что проверено, а что требует
 калибровки под вашу версию игры.
@@ -107,7 +111,12 @@ and no anti-cheat. This mod adds host-and-friends co-op:
   smooth interpolation and health vitals.
 - **Reliability.** Auto-reconnect on drops and periodic full-world keyframes
   (`so.resync`) heal any sync drift.
-- **Chat, player list, status, ping.**
+- **Precision sync (v0.4.0).** Host-reference clock sync (NTP-like) keeps
+  interpolation smooth even when machines' wall clocks differ; an adaptive buffer
+  absorbs network jitter; automatic ping/jitter measurement; unchanged-pose
+  suppression (bandwidth savings) with a keyframe heartbeat; host-side intent
+  validation + per-peer rate limiting.
+- **Chat, player list, status, ping, sync quality.**
 - **Visible in-game interface.** Press **F6** (or `so.menu`) for an on-screen UMG
   panel: live session status, player list, coins, ping, and a controls reference.
   Falls back to on-screen text automatically if UMG is unavailable on your build.
@@ -121,7 +130,7 @@ The in-game mod reads/writes UE4 actors and exchanges state with the bridge over
 local file mailbox. **No C++ compilation is required** (the bridge runtime is
 built by a script or downloaded from Releases).
 
-The sync core is **fully tested** (40 tests, including real TCP, a 2000-object
+The sync core is **fully tested** (47 tests, including real TCP, a 2000-object
 world snapshot, and 5-player convergence). See [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md)
 for what is verified vs. what needs per-version calibration.
 
@@ -185,9 +194,9 @@ docs/                     setup, architecture, protocol, limitations
 
 ```bash
 make toolchain     # build local Lua 5.4 + LuaSocket (Linux/macOS)
-make test          # unit + loopback integration (36 tests)
+make test          # unit + loopback integration (43 tests)
 make test-tcp      # real TCP + companion bridge integration (4 tests)
-make test-all      # everything (40 tests)
+make test-all      # everything (47 tests)
 make sim           # headless 5-player co-op demo over real TCP
 make package       # build a release zip
 ```

@@ -77,6 +77,8 @@ function controller.get_session()
   return {
     role = st.role, id = st.id, world_count = st.world_count,
     coins = st.coins, rtt = st.rtt,
+    jitter = st.jitter, clock_offset = st.clock_offset, interp_delay = st.interp_delay,
+    rejected = st.rejected, throttled = st.throttled,
     peers = (M.bridge.peer_list and M.bridge:peer_list()) or {},
   }
 end

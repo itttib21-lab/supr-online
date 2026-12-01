@@ -1,6 +1,12 @@
 # Wire protocol
 
-Version: **2** (`net/protocol.lua`). Transport: **TCP** (reliable, ordered).
+Version: **3** (`net/protocol.lua`). Transport: **TCP** (reliable, ordered).
+
+> **v3 time base.** All transform timestamps (`avatar.ts`, `dyn.ts`, snapshot
+> `dyn_ts`) are in **host clock time**. The host is the time authority; clients
+> estimate their offset to it via `ping`/`pong` and stamp/render on that shared
+> timeline (`sync/clock.lua`). This fixes cross-machine interpolation when the
+> players' wall clocks differ. v2 clients are rejected at handshake.
 
 ## Framing
 
@@ -26,12 +32,13 @@ peers the overhead is negligible.
 | `snapshot` | H→C | full state on join | `world`, `progression`, `names` |
 | `intent` | C→H | request a mutation | `intent` (see below) |
 | `delta` | H→C | changes since a seq | `seq`, `entities`, `removed`, `progression?` |
-| `avatar` | P→P | transform + vitals sample (relayed) | `id`, `pos`, `rot`, `vel`, `ts`, `hp?`, `maxhp?` |
-| `dyn` | H→C | host-simulated dynamic entity transforms | `ts`, `ents` (id→{pos,rot,vel,type}), `removed?` |
+| `avatar` | P→P | transform + vitals sample (relayed) | `id`, `pos`, `rot`, `vel`, `ts` (host time), `hp?`, `maxhp?` |
+| `dyn` | H→C | host-simulated dynamic entity transforms | `ts` (host time), `ents` (id→{pos,rot,vel,type}), `removed?` |
 | `resync` | C→H | request a fresh full snapshot | — |
 | `event` | H→C | one-shot / presence | `name`, `data` |
 | `chat` | P→P | text (relayed) | `id`, `name`, `text` |
-| `ping`/`pong` | both | keepalive / RTT | `ts` |
+| `ping` | C→H | clock-sync / RTT probe | `t0` (client send time) |
+| `pong` | H→C | clock-sync reply | `t0` (echo), `t1` (host receive time) |
 | `bye` | both | graceful disconnect | — |
 
 ### Handshake
@@ -67,12 +74,44 @@ with the new `seq`. Clients ignore a delta whose `seq <= local seq` (idempotent)
 The host applies validated intents, attributing progression counters/LWW to the
 originating player's node id (so shared counters stay conflict-free).
 
+**Intent hardening (v3).** Before an intent touches authoritative state the host:
+1. **Rate-limits** it with a per-connection token bucket (`intent_rate`/sec
+   sustained, `intent_burst` capacity). A flooding client is throttled, not able
+   to starve the host or other peers.
+2. **Structurally validates** it: known `kind`, a non-empty string `id` ≤ 512
+   chars for entity intents, table `props`, a known progression `op` + string
+   `key`, numeric `count.delta`, string `event.name`. Malformed intents are
+   rejected (counted in `stats.rejected`) and never mutate the world.
+
+Trusted-friends co-op on a private VPN, but a buggy or hostile client can no
+longer corrupt state or crash the host.
+
 ### Avatars
 
-`pos = {x,y,z}`, `rot = {pitch,yaw,roll}` (degrees), `vel = {x,y,z}`, `ts` = sender
-clock seconds. The host **overwrites `id`** with the authenticated peer id (never
-trusts client-claimed identity) and relays to the other clients. Receivers buffer
-samples and interpolate at `now - interp_delay`.
+`pos = {x,y,z}`, `rot = {pitch,yaw,roll}` (degrees), `vel = {x,y,z}`, `ts` = **host
+clock seconds** (the sender translates its local clock via its estimated offset).
+The host **overwrites `id`** with the authenticated peer id (never trusts
+client-claimed identity) and relays to the other clients. Receivers buffer samples
+and interpolate at `host_now - interp_delay`, where `interp_delay` adapts to the
+measured network jitter. Near-identical poses are suppressed to cut idle traffic;
+a keyframe heartbeat (`xf_keyframe`, default 1 s) guarantees convergence.
+
+### Clock synchronization (`ping`/`pong`)
+
+The host is the time authority. A client periodically sends `ping {t0}` (its local
+send time); the host replies `pong {t0, t1}` (echo + host receive time). On receipt
+at local `t3` the client computes:
+
+```
+rtt    = t3 - t0
+offset = t1 - (t0 + t3) / 2      -- host_time = local_time + offset
+```
+
+The first fix snaps the offset; later fixes slew it (bounded step) and feed an
+EWMA RTT + RFC3550-style jitter estimate. The jitter drives an adaptive
+interpolation buffer (`base_delay + clamp(jitter * jitter_gain, 0, max_extra_delay)`).
+All transform timestamps on the wire are expressed in this shared host timeline,
+so players on machines with different wall clocks still interpolate smoothly.
 
 ### Dynamic entities (host-authoritative simulation)
 

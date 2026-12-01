@@ -18,12 +18,34 @@ local World = require("sync.world")
 local Progression = require("sync.progression")
 local Avatar = require("sync.avatar")
 local Dynamics = require("sync.dynamics")
+local Clock = require("sync.clock")
 local Log = require("util.log")
 
 local MSG = Protocol.MSG
 
+-- True if two transforms differ enough to be worth sending (position threshold
+-- in cm, rotation threshold in degrees, shortest-path angle compare). Defined
+-- before any function that uses it so the local upvalue resolves correctly.
+local function xf_changed(a, b, pos_eps, rot_eps)
+  if not a or not b then return true end
+  local pa, pb = a.pos, b.pos
+  if not pa or not pb then return true end
+  if math.abs(pa.x - pb.x) > pos_eps or math.abs(pa.y - pb.y) > pos_eps
+    or math.abs(pa.z - pb.z) > pos_eps then return true end
+  local ra, rb = a.rot or {}, b.rot or {}
+  local function angdiff(x, y)
+    local d = math.abs((x or 0) - (y or 0)) % 360
+    if d > 180 then d = 360 - d end
+    return d
+  end
+  if angdiff(ra.pitch, rb.pitch) > rot_eps or angdiff(ra.yaw, rb.yaw) > rot_eps
+    or angdiff(ra.roll, rb.roll) > rot_eps then return true end
+  return false
+end
+
 local Replication = {}
 Replication.__index = Replication
+Replication._xf_changed = xf_changed
 
 function Replication.new(transport, adapter, opts)
   opts = opts or {}
@@ -48,8 +70,30 @@ function Replication.new(transport, adapter, opts)
   self.last_dyn = 0
   self.last_dyn_scan = 0
   self.last_prog_version = -1
-  self.stats = { intents = 0, deltas = 0, snapshots = 0, rtt = nil }
-  self._pending_ping = nil
+  self.stats = { intents = 0, deltas = 0, snapshots = 0, rtt = nil,
+    jitter = 0, clock_offset = 0, interp_delay = opts.interp_delay or 0.10,
+    rejected = 0, throttled = 0, dyn_skipped = 0, avatars_sent = 0, dyn_sent = 0 }
+  -- Host-reference clock sync + adaptive interpolation (see sync/clock.lua).
+  self.clock = Clock.new({
+    base_delay = opts.interp_delay or 0.10,
+    interval = opts.ping_interval or 1.0,
+    max_extra_delay = opts.max_extra_delay or 0.15,
+    jitter_gain = opts.jitter_gain or 2.0,
+  })
+  self.ping_interval = opts.ping_interval or 1.0
+  -- Transform send suppression: skip near-identical samples, keep a keyframe
+  -- heartbeat so late joiners / drift still converge.
+  self.xf_epsilon = opts.xf_epsilon or 0.05        -- cm position threshold
+  self.rot_epsilon = opts.rot_epsilon or 0.1       -- degree rotation threshold
+  self.xf_keyframe = opts.xf_keyframe or 1.0       -- force-send at least this often (s)
+  self._last_sent_xf = nil
+  self._last_sent_xf_t = -1e9
+  self._last_dyn_sent = {}                         -- host: id -> { pos, rot, t }
+  -- Host intent validation + per-peer rate limiting (trusted-friends co-op,
+  -- but a buggy/malicious client must not corrupt state or flood the host).
+  self.intent_rate = opts.intent_rate or 200       -- intents/sec sustained
+  self.intent_burst = opts.intent_burst or 400     -- token bucket capacity
+  self._buckets = {}                             -- host: conn -> { tokens, t }
   -- Dynamic entities (host-authoritative simulation).
   self.dyn_ids = {}               -- host: set of dynamic entity ids
   self.dyn_types = {}             -- host: id -> type tag
@@ -76,6 +120,7 @@ end
 function Replication:host()
   self.role = "host"
   self.id = "host"
+  self.clock.is_host = true
   self.names[self.id] = self.name
   self.progression.node = self.id
   -- Seed authoritative world + progression from the live game.
@@ -140,6 +185,15 @@ function Replication:update()
   -- 2) Local intents (player actions / detected world changes).
   self:_pump_intents()
 
+  -- 2b) Client: periodic clock-sync ping (measures RTT/jitter + host offset).
+  if self.role == "client" and self.host_conn and now - self.clock.last_ping >= self.ping_interval then
+    local p = self.clock:make_ping(now)
+    self.transport:send(self.host_conn, { t = MSG.PING, t0 = p.t0 })
+  end
+
+  -- 2c) Keep the interpolation buffer adaptive to measured network jitter.
+  self:_apply_interp_delay()
+
   -- 3) Periodic avatar sampling (movement + vitals).
   if now - self.last_avatar >= 1 / self.avatar_hz then
     self.last_avatar = now
@@ -168,13 +222,26 @@ function Replication:update()
       self:_send_keyframe_all(now)
     end
   else
-    self.dynamics:render(now, function(id, xf, etype)
+    self.dynamics:render(self.clock:host_time(now), function(id, xf, etype)
       self.adapter:apply_dynamic(id, xf, etype)
     end)
   end
 
-  -- 6) Render remote avatars.
-  self:_render_avatars(now)
+  -- 6) Render remote avatars (in host time, so clocks agree across machines).
+  self:_render_avatars(self.clock:host_time(now))
+end
+
+-- Push the adaptive interpolation delay (base + jitter headroom) into every
+-- smoother and refresh the link-quality stats surfaced to the UI.
+function Replication:_apply_interp_delay()
+  local delay = self.clock:interp_delay()
+  self.stats.interp_delay = delay
+  self.stats.jitter = self.clock.jitter
+  self.stats.clock_offset = self.clock.offset
+  self.stats.rtt = self.clock:rtt_ms()
+  self.dynamics.interp_delay = delay
+  for _, buf in pairs(self.dynamics.buffers) do buf.interp_delay = delay end
+  for _, av in pairs(self.avatars) do av.interp_delay = delay end
 end
 
 -- ---------------------------------------------------------------------------
@@ -285,6 +352,15 @@ function Replication:_host_message(conn, msg)
   elseif t == MSG.INTENT then
     local peer = self.peers[conn]
     if not peer then return end
+    if not self:_allow_intent(conn) then
+      self.stats.throttled = self.stats.throttled + 1
+      return
+    end
+    if not self:_validate_intent(msg.intent) then
+      self.stats.rejected = self.stats.rejected + 1
+      Log.warn("rejected malformed intent from", peer.id)
+      return
+    end
     self:_apply_intent(msg.intent, peer.id, conn)
 
   elseif t == MSG.AVATAR then
@@ -310,7 +386,8 @@ function Replication:_host_message(conn, msg)
     self.adapter:notify("[" .. peer.name .. "] " .. out.text)
 
   elseif t == MSG.PING then
-    self.transport:send(conn, { t = MSG.PONG, ts = msg.ts })
+    -- Clock sync: echo the client's send time and stamp host receive time.
+    self.transport:send(conn, { t = MSG.PONG, t0 = msg.t0, t1 = self.adapter:now() })
 
   elseif t == MSG.BYE then
     self.transport:close_conn(conn, "client bye")
@@ -340,6 +417,51 @@ function Replication:_send_keyframe_all(now)
   snap.keyframe = true
   self.transport:broadcast(snap)
   self.stats.snapshots = self.stats.snapshots + 1
+end
+
+-- Host: per-connection token-bucket rate limit. Sustained `intent_rate`/sec with
+-- a `intent_burst` capacity absorbs normal play bursts but caps a flooding client.
+function Replication:_allow_intent(conn)
+  local now = self.adapter:now()
+  local b = self._buckets[conn]
+  if not b then
+    b = { tokens = self.intent_burst, t = now }
+    self._buckets[conn] = b
+  end
+  local dt = now - b.t
+  if dt > 0 then
+    b.tokens = math.min(self.intent_burst, b.tokens + dt * self.intent_rate)
+    b.t = now
+  end
+  if b.tokens < 1 then return false end
+  b.tokens = b.tokens - 1
+  return true
+end
+
+-- Host: structural validation of a client intent before it touches authoritative
+-- state. Rejects unknown kinds, missing/oversized ids, and non-table props so a
+-- buggy or hostile client cannot corrupt the world or crash the host.
+local INTENT_KINDS = {
+  set_entity = true, patch_entity = true, remove_entity = true,
+  progress = true, event = true,
+}
+local PROGRESS_OPS = { flag = true, member = true, count = true, lww = true }
+function Replication:_validate_intent(intent)
+  if type(intent) ~= "table" then return false end
+  local k = intent.kind
+  if type(k) ~= "string" or not INTENT_KINDS[k] then return false end
+  if k == "set_entity" or k == "patch_entity" or k == "remove_entity" then
+    if type(intent.id) ~= "string" or #intent.id == 0 or #intent.id > 512 then return false end
+    if intent.props ~= nil and type(intent.props) ~= "table" then return false end
+    if intent.type ~= nil and type(intent.type) ~= "string" then return false end
+  elseif k == "progress" then
+    if type(intent.op) ~= "string" or not PROGRESS_OPS[intent.op] then return false end
+    if type(intent.key) ~= "string" or #intent.key == 0 or #intent.key > 256 then return false end
+    if intent.op == "count" and intent.delta ~= nil and type(intent.delta) ~= "number" then return false end
+  elseif k == "event" then
+    if type(intent.name) ~= "string" or #intent.name == 0 or #intent.name > 256 then return false end
+  end
+  return true
 end
 
 -- Host applies a validated intent. `node` is the originating player id; `conn`
@@ -411,21 +533,36 @@ end
 function Replication:_broadcast_dynamics(now)
   local ents = {}
   local any = false
+  local skipped = 0
   for id in pairs(self.dyn_ids) do
     local s = self.adapter:sample_dynamic(id)
     if s then
-      ents[id] = { pos = s.pos, rot = s.rot, vel = s.vel, type = self.dyn_types[id] }
-      any = true
+      -- Per-entity suppression: only send poses that actually changed, with a
+      -- periodic keyframe so late joiners / drift still converge. Idle enemies
+      -- and resting physics blocks cost ~zero bandwidth between keyframes.
+      local prev = self._last_dyn_sent[id]
+      local moved = xf_changed(s, prev, self.xf_epsilon, self.rot_epsilon)
+      local keyframe = not prev or (now - prev.t) >= self.xf_keyframe
+      if moved or keyframe then
+        ents[id] = { pos = s.pos, rot = s.rot, vel = s.vel, type = self.dyn_types[id] }
+        self._last_dyn_sent[id] = { pos = s.pos, rot = s.rot, t = now }
+        any = true
+      else
+        skipped = skipped + 1
+      end
     else
       self.dyn_ids[id] = nil
       self.dyn_types[id] = nil
+      self._last_dyn_sent[id] = nil
       self.dyn_removed_pending[#self.dyn_removed_pending + 1] = id
     end
   end
+  self.stats.dyn_skipped = skipped
   local removed = self.dyn_removed_pending
   if not any and #removed == 0 then return end
+  self.stats.dyn_sent = self.stats.dyn_sent + 1
   self.transport:broadcast({
-    t = MSG.DYN, ts = now, ents = ents,
+    t = MSG.DYN, ts = self.clock:host_time(now), ents = ents,
     removed = (#removed > 0) and removed or nil,
   })
   self.dyn_removed_pending = {}
@@ -519,10 +656,9 @@ function Replication:_client_message(conn, msg)
     self.adapter:notify("[" .. tostring(msg.name or msg.id) .. "] " .. tostring(msg.text))
 
   elseif t == MSG.PONG then
-    if self._pending_ping then
-      self.stats.rtt = (self.adapter:now() - self._pending_ping) * 1000
-      self._pending_ping = nil
-    end
+    -- Clock sync fix: estimate host offset + RTT/jitter from the round trip.
+    self.clock:on_pong(msg.t0, msg.t1, self.adapter:now())
+    self.stats.rtt = self.clock:rtt_ms()
 
   elseif t == MSG.BYE then
     self.adapter:notify("Host closed the session")
@@ -564,11 +700,30 @@ end
 
 function Replication:_send_avatar(now)
   local xf = self.adapter:sample_local_transform()
-  local msg = { t = MSG.AVATAR, id = self.id, pos = xf.pos, rot = xf.rot, vel = xf.vel, ts = now }
-  if self.adapter.sample_local_vitals then
-    local v = self.adapter:sample_local_vitals()
-    if v then msg.hp = v.hp; msg.maxhp = v.maxhp end
+  local v = nil
+  if self.adapter.sample_local_vitals then v = self.adapter:sample_local_vitals() end
+
+  -- Suppress near-identical samples to cut idle traffic, but force a keyframe
+  -- heartbeat so late joiners and any drift still converge. Vitals changes
+  -- (health) always go through immediately.
+  local vitals_changed = false
+  if v and self._last_vitals then
+    vitals_changed = v.hp ~= self._last_vitals.hp or v.maxhp ~= self._last_vitals.maxhp
+  elseif v ~= nil or self._last_vitals ~= nil then
+    vitals_changed = true
   end
+  local moved = xf_changed(xf, self._last_sent_xf, self.xf_epsilon, self.rot_epsilon)
+  local keyframe = (now - self._last_sent_xf_t) >= self.xf_keyframe
+  if not moved and not keyframe and not vitals_changed then return end
+
+  self._last_sent_xf = xf
+  self._last_sent_xf_t = now
+  self._last_vitals = v
+  -- Stamp in HOST time so every machine interpolates on the same timeline.
+  local msg = { t = MSG.AVATAR, id = self.id, pos = xf.pos, rot = xf.rot, vel = xf.vel,
+    ts = self.clock:host_time(now) }
+  if v then msg.hp = v.hp; msg.maxhp = v.maxhp end
+  self.stats.avatars_sent = self.stats.avatars_sent + 1
   if self.role == "host" then
     self.transport:broadcast(msg)
   elseif self.host_conn then
@@ -625,8 +780,8 @@ end
 
 function Replication:ping()
   if self.role == "client" and self.host_conn then
-    self._pending_ping = self.adapter:now()
-    self.transport:send(self.host_conn, { t = MSG.PING, ts = self._pending_ping })
+    local p = self.clock:make_ping(self.adapter:now())
+    self.transport:send(self.host_conn, { t = MSG.PING, t0 = p.t0 })
   end
 end
 

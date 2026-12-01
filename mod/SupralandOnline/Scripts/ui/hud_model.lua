@@ -24,6 +24,11 @@ function HudModel.status_lines(s)
   lines[#lines + 1] = string.format("World entities: %s   Coins: %s   Ping: %s",
     tostring(ses.world_count or 0), tostring(ses.coins or 0),
     ses.rtt and string.format("%.0f ms", ses.rtt) or "-")
+  -- Sync quality line: jitter, adaptive interpolation buffer, host-clock offset.
+  local jit = ses.jitter and string.format("%.1f ms", ses.jitter * 1000) or "-"
+  local buf = ses.interp_delay and string.format("%.0f ms", ses.interp_delay * 1000) or "-"
+  local off = ses.clock_offset and string.format("%+.0f ms", ses.clock_offset * 1000) or "-"
+  lines[#lines + 1] = string.format("Sync: jitter %s   buffer %s   clock %s", jit, buf, off)
   local peers = ses.peers or {}
   lines[#lines + 1] = "Players (" .. #peers .. "):"
   for _, p in ipairs(peers) do

@@ -77,6 +77,10 @@ local function start_session(ctrl)
     dyn_hz = ctrl.dyn_hz or 20, interp_delay = ctrl.interp_delay or 0.10,
     resync_interval = ctrl.resync_interval or 30,
     reconnect_delay = ctrl.reconnect_delay or 2.0, reconnect_max = ctrl.reconnect_max or 8,
+    ping_interval = ctrl.ping_interval or 1.0, max_extra_delay = ctrl.max_extra_delay or 0.15,
+    jitter_gain = ctrl.jitter_gain or 2.0, xf_epsilon = ctrl.xf_epsilon or 0.05,
+    rot_epsilon = ctrl.rot_epsilon or 0.1, xf_keyframe = ctrl.xf_keyframe or 1.0,
+    intent_rate = ctrl.intent_rate or 200, intent_burst = ctrl.intent_burst or 400,
   })
   if ctrl.role == "host" then
     local ok, err = transport:listen(ctrl.bind or "0.0.0.0", ctrl.port or 27015)

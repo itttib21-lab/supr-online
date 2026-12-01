@@ -68,8 +68,9 @@ provided as an advanced alternative under [`cppmod/`](../cppmod/).
   deltas apply cleanly; stale/duplicate seqs are ignored (idempotent).
 - **Movement:** owner-authoritative. Each peer samples its own transform + vitals
   (health) at `avatar_hz` and the host relays it; remotes render at
-  `now - interp_delay` with interpolation + bounded extrapolation
-  (`sync/avatar.lua`).
+  `host_now - interp_delay` with interpolation + bounded extrapolation
+  (`sync/avatar.lua`). Timestamps are in **host clock time** (see Sync quality
+  below); near-identical poses are suppressed with a keyframe heartbeat.
 - **Dynamic entities (enemies / physics):** host-authoritative *simulation*. The
   host runs their AI/physics and streams transforms in `dyn` batches at `dyn_hz`;
   clients render interpolated puppets (`sync/dynamics.lua`) with local AI/physics
@@ -79,6 +80,33 @@ provided as an advanced alternative under [`cppmod/`](../cppmod/).
 - **Reliability:** clients **auto-reconnect** with exponential backoff and get a
   fresh snapshot; the host broadcasts a periodic **keyframe snapshot**
   (`resync_interval`), and a client can request one on demand (`so.resync`).
+
+## Sync quality (v0.4.0)
+
+Four upgrades make the replication smooth, efficient, and robust across real
+machines — all in the transport-agnostic engine, so they are unit-tested headless:
+
+- **Host-reference clock sync (`sync/clock.lua`).** The host is the time authority.
+  Clients periodically `ping {t0}`; the host replies `pong {t0, t1}`. The client
+  estimates `offset = t1 - (t0 + t3)/2` (NTP-style) so `host_time = local + offset`.
+  Every transform timestamp on the wire is in host time, and every receiver renders
+  on that shared timeline. **This fixes the core cross-machine bug:** without it,
+  two players whose wall clocks differ would mis-interpolate (remote avatars freeze
+  at spawn or jitter). The first fix snaps; later fixes slew with a bounded step.
+- **Adaptive interpolation buffer.** The same round trips measure RTT + RFC3550
+  jitter. The render delay becomes `base + clamp(jitter * gain, 0, max_extra)`, so a
+  jittery link gets a deeper buffer (smoother) while a clean LAN stays low-latency.
+- **Transform send suppression.** Avatars and dynamic entities skip poses that
+  haven't changed beyond `xf_epsilon`/`rot_epsilon`, with a `xf_keyframe` heartbeat
+  (default 1 s) so late joiners and drift still converge. Idle enemies and resting
+  physics blocks cost ~zero bandwidth between keyframes; vitals changes always pass.
+- **Host intent hardening.** A per-connection **token bucket** (`intent_rate` /
+  `intent_burst`) caps a flooding client, and **structural validation** rejects
+  malformed intents (unknown kind, bad id/props/op) before they touch authoritative
+  state. Counters (`stats.rejected`, `stats.throttled`) surface in diagnostics.
+
+Link quality (RTT, jitter, clock offset, buffer depth) flows through the bridge
+status into the F6 interface panel, so players can see their sync health live.
 
 ## World change detection (no per-Blueprint hooks)
 

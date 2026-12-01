@@ -80,6 +80,10 @@ function BridgeAdapter:start(role, ip, port)
     dyn_hz = self.config.dyn_hz, interp_delay = self.config.interp_delay,
     resync_interval = self.config.resync_interval,
     reconnect_delay = self.config.reconnect_delay, reconnect_max = self.config.reconnect_max,
+    ping_interval = self.config.ping_interval, max_extra_delay = self.config.max_extra_delay,
+    jitter_gain = self.config.jitter_gain, xf_epsilon = self.config.xf_epsilon,
+    rot_epsilon = self.config.rot_epsilon, xf_keyframe = self.config.xf_keyframe,
+    intent_rate = self.config.intent_rate, intent_burst = self.config.intent_burst,
   })
   self.active = true
   Log.info("bridge session requested:", role, ip or "", port or self.config.host_port)

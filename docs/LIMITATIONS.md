@@ -30,8 +30,14 @@ between what is verified and what depends on the live game.
   and the UMG overlay logic — construction, live refresh, show/hide toggle,
   destroy, and the on-screen-text fallback — driven through the real `game/ue.lua`
   wrappers with fake UE4SS globals.
+- **Sync quality (v0.4.0)**: host-reference **clock sync** (a client 1000 s off the
+  host clock still converges and renders the host avatar moving); **adaptive
+  interpolation** delay grows with measured jitter and is capped; **transform
+  suppression** (stationary avatars send keyframes only, idle dynamics skipped but
+  still converge); **intent hardening** (malformed intents rejected, valid ones
+  apply; per-peer token-bucket throttles a flood).
 
-Run them: `make test-all` (40 tests). Demo: `make sim`.
+Run them: `make test-all` (47 tests). Demo: `make sim`.
 
 ## What requires the live game (cannot be tested in this repo)
 

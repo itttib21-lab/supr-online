@@ -6,12 +6,18 @@
 --
 -- JSON keeps the protocol debuggable and trivially cross-version tolerant;
 -- on a Radmin LAN with a handful of co-op peers the overhead is negligible.
+--
+-- v3 time base: ALL transform timestamps (AVATAR.ts, DYN.ts, snapshot dyn_ts)
+-- are expressed in HOST clock time. The host is the time authority; clients
+-- estimate their offset to the host via PING/PONG (t0 = client send, t1 = host
+-- receive) and stamp/render on that shared timeline (see sync/clock.lua). This
+-- fixes cross-machine interpolation when wall clocks differ.
 local json = require("util.json")
 
 local Protocol = {}
 
-Protocol.VERSION = 2          -- bump on breaking wire changes
-Protocol.MOD_VERSION = "0.3.0"
+Protocol.VERSION = 3          -- bump on breaking wire changes (v3: host-time clock sync)
+Protocol.MOD_VERSION = "0.4.0"
 Protocol.MAX_FRAME = 8 * 1024 * 1024 -- 8 MiB hard cap (anti-corruption / abuse)
 
 -- Message types. Direction noted: C->H client to host, H->C host to client,

@@ -18,7 +18,19 @@ return {
   tick_hz = 15,        -- world/progression delta broadcast rate (host)
   avatar_hz = 30,      -- player transform + vitals send rate
   dyn_hz = 20,         -- host-simulated dynamic entity (enemy/physics) stream rate
-  interp_delay = 0.10, -- remote avatar / dynamic interpolation buffer (seconds)
+  interp_delay = 0.10, -- base remote avatar / dynamic interpolation buffer (seconds)
+
+  -- Sync quality (v0.4.0): host-reference clock sync + adaptive smoothing.
+  ping_interval = 1.0,     -- client clock-sync / RTT probe period (seconds)
+  max_extra_delay = 0.15,  -- adaptive interpolation headroom added under jitter (s)
+  jitter_gain = 2.0,       -- seconds of extra buffer per second of measured jitter
+  -- Transform send suppression: skip near-identical poses to cut idle traffic.
+  xf_epsilon = 0.05,       -- position threshold (cm) below which a pose is "same"
+  rot_epsilon = 0.1,       -- rotation threshold (degrees)
+  xf_keyframe = 1.0,       -- force-send a pose at least this often (s) as a heartbeat
+  -- Host intent hardening: structural validation + per-peer token-bucket rate limit.
+  intent_rate = 200,       -- sustained intents/sec accepted per client
+  intent_burst = 400,      -- token-bucket capacity (absorbs normal play bursts)
 
   -- World sync.
   spawn_avatars = true,    -- show remote players as character clones
