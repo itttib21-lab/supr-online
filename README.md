@@ -41,7 +41,7 @@ Radmin VPN. Мод внутри игры читает/пишет объекты 
 мостом через локальный файловый «почтовый ящик». **Ничего компилировать не нужно**
 (готовый рантайм моста собирается скриптом или берётся из Releases).
 
-Сетевое ядро синхронизации **полностью покрыто тестами** (35 тестов, включая
+Сетевое ядро синхронизации **полностью покрыто тестами** (40 тестов, включая
 реальный TCP, снимок мира из 2000 объектов и сходимость 5 игроков). См.
 [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md) — что проверено, а что требует
 калибровки под вашу версию игры.
@@ -63,15 +63,20 @@ UE4SS, мод и мост с готовым сетевым рантаймом, �
    ```
    (или `python3 tools/install.py`). Скрипт скопирует мод и мост и включит мод.
 3. Запустите мост: `bridge\run_bridge.bat` (оставьте окно открытым).
-4. Запустите Supraland, загрузите сохранение, откройте консоль UE4SS:
-   - Хост: `so.host` (или **F7**)
-   - Друг: `so.join <Radmin-IP-хоста>` (или **F8**)
+4. Запустите Supraland, загрузите сохранение и нажмите **F6** — откроется
+   **видимый интерфейс** (панель поверх игры): статус сессии, список игроков,
+   монеты, пинг и подсказки клавиш. Управление прямо из панели:
+   - Хост: **F7** (или `so.host` в консоли UE4SS)
+   - Друг: **F8** (или `so.join <Radmin-IP-хоста>`)
+   - Ещё раз **F6** — скрыть панель.
 5. Калибровка под вашу версию: `so.dumpactors`, `so.inspect <имя>`,
    `so.dumpplayer`, затем правьте `Scripts/game/bindings.lua`
    (см. [`docs/CALIBRATION.md`](docs/CALIBRATION.md)).
 
-Команды: `so.help`, `so.status`, `so.chat <текст>`, `so.leave`.
-Клавиши: **F7** хост, **F8** join, **F9** выйти, **F10** статус.
+Команды: `so.menu` (панель), `so.help`, `so.status`, `so.chat <текст>`, `so.leave`.
+Клавиши: **F6** интерфейс, **F7** хост, **F8** join, **F9** выйти, **F10** статус.
+Если UMG-панель недоступна на вашей сборке, интерфейс автоматически рисуется
+экранным текстом (запасной вариант) — статус и подсказки видны в любом случае.
 
 ### Честно о границах
 
@@ -103,6 +108,9 @@ and no anti-cheat. This mod adds host-and-friends co-op:
 - **Reliability.** Auto-reconnect on drops and periodic full-world keyframes
   (`so.resync`) heal any sync drift.
 - **Chat, player list, status, ping.**
+- **Visible in-game interface.** Press **F6** (or `so.menu`) for an on-screen UMG
+  panel: live session status, player list, coins, ping, and a controls reference.
+  Falls back to on-screen text automatically if UMG is unavailable on your build.
 
 ### How it works (important)
 
@@ -113,7 +121,7 @@ The in-game mod reads/writes UE4 actors and exchanges state with the bridge over
 local file mailbox. **No C++ compilation is required** (the bridge runtime is
 built by a script or downloaded from Releases).
 
-The sync core is **fully tested** (35 tests, including real TCP, a 2000-object
+The sync core is **fully tested** (40 tests, including real TCP, a 2000-object
 world snapshot, and 5-player convergence). See [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md)
 for what is verified vs. what needs per-version calibration.
 
@@ -131,15 +139,20 @@ Manually:
 2. Install the mod: `powershell -ExecutionPolicy Bypass -File install.ps1`
    (or `python3 tools/install.py`).
 3. Start the bridge: `bridge\run_bridge.bat` (leave it open).
-4. Launch Supraland, load your save, open the UE4SS console:
-   - Host: `so.host` (or **F7**)
-   - Friend: `so.join <host-Radmin-IP>` (or **F8**)
+4. Launch Supraland, load your save, and press **F6** — the **visible interface**
+   opens (an on-screen panel): session status, player list, coins, ping, and a
+   controls reference. Drive it right from the panel:
+   - Host: **F7** (or `so.host` in the UE4SS console)
+   - Friend: **F8** (or `so.join <host-Radmin-IP>`)
+   - Press **F6** again to hide the panel.
 5. Calibrate for your game version with `so.dumpactors` / `so.inspect` /
    `so.dumpplayer`, then edit `Scripts/game/bindings.lua`
    ([`docs/CALIBRATION.md`](docs/CALIBRATION.md)).
 
-Commands: `so.help`, `so.status`, `so.chat <text>`, `so.leave`.
-Keys: **F7** host, **F8** join, **F9** leave, **F10** status.
+Commands: `so.menu` (panel), `so.help`, `so.status`, `so.chat <text>`, `so.leave`.
+Keys: **F6** interface, **F7** host, **F8** join, **F9** leave, **F10** status.
+If the UMG panel is unavailable on your build, the interface falls back to
+on-screen text automatically — status and hints stay visible either way.
 
 ### Honest scope
 
@@ -159,7 +172,7 @@ mod/SupralandOnline/      UE4SS mod (Lua): sync core + UE4 bindings + UI
     net/                  protocol + TCP transport (used by the bridge)
     sync/                 world, progression (CRDT), avatars, replication engine
     game/                 UE4SS adapter, bindings, discovery, bridge adapter
-    ui/                   console commands + keybinds
+    ui/                   visible UMG interface (F6) + console commands + keybinds
 bridge/                   companion bridge (standalone Lua + LuaSocket)
 cppmod/                   optional single-process C++ transport (advanced)
 installer/                one-click Windows installer (SupralandOnline-Setup.exe)
@@ -172,9 +185,9 @@ docs/                     setup, architecture, protocol, limitations
 
 ```bash
 make toolchain     # build local Lua 5.4 + LuaSocket (Linux/macOS)
-make test          # unit + loopback integration (31 tests)
+make test          # unit + loopback integration (36 tests)
 make test-tcp      # real TCP + companion bridge integration (4 tests)
-make test-all      # everything (35 tests)
+make test-all      # everything (40 tests)
 make sim           # headless 5-player co-op demo over real TCP
 make package       # build a release zip
 ```

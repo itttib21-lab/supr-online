@@ -26,8 +26,12 @@ between what is verified and what depends on the live game.
   **on-demand + periodic keyframe resync** healing drift.
 - **Installer**: copies/enables the mod into a simulated UE4SS layout; deployed
   bridge resolves its paths and loads LuaSocket.
+- **In-game interface**: the HUD view-model (offline/host/client status + controls)
+  and the UMG overlay logic — construction, live refresh, show/hide toggle,
+  destroy, and the on-screen-text fallback — driven through the real `game/ue.lua`
+  wrappers with fake UE4SS globals.
 
-Run them: `make test-all` (35 tests). Demo: `make sim`.
+Run them: `make test-all` (40 tests). Demo: `make sim`.
 
 ## What requires the live game (cannot be tested in this repo)
 
@@ -52,6 +56,14 @@ are not present in a headless Linux environment:
    MinGW) or downloaded from Releases. The Linux/dev runtime is built and tested
    here; the Windows build follows the standard Lua+LuaSocket recipe but is not
    compiled in this environment.
+5. **UMG panel rendering.** The interface logic (construction, refresh, toggle,
+   fallback) is unit-tested with fake UE4SS globals, but the actual on-screen
+   widget depends on Supraland's UMG/Slate runtime. The panel is built from engine
+   classes via `StaticConstructObject`; if a build rejects that, the overlay
+   automatically falls back to on-screen text (`PrintString`), so status + controls
+   remain visible. The panel is read-only status + a controls reference; actions
+   use the F6–F10 keybinds / `so.*` console rather than clickable buttons (UE4SS Lua
+   has no reliable per-widget click delegate).
 
 ## Design limitations (by choice, for a first working version)
 
@@ -85,7 +97,8 @@ are not present in a headless Linux environment:
 - Per-actor `apply` hooks for puzzle-critical interactions.
 - Host migration + session state transfer.
 - Optional pooled-progression persistence keyed to the host save slot.
-- A graphical ImGui overlay (UE4SS C++ mod) instead of console + notifications.
+- Clickable buttons in the F6 panel (needs a verified UE4SS click delegate or a
+  C++ UE4SS mod); today the panel is status + controls driven by keybinds/console.
 - UDP transport for avatars to cut bandwidth at higher player counts.
 
 ## Safety

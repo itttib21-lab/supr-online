@@ -38,9 +38,17 @@ return {
 
   -- Keybinds (UE4SS Key names). Modifiers optional.
   keybinds = {
+    menu   = "F6",   -- toggle the visible in-game interface panel
     host   = "F7",
     join   = "F8",
     leave  = "F9",
     status = "F10",
+  },
+
+  -- In-game interface (visible panel toggled with F6 / so.menu).
+  ui = {
+    enabled = true,          -- build the UMG overlay panel
+    refresh_interval = 0.5,  -- seconds between status refreshes while visible
+    show_on_start = false,   -- pop the panel open once you are in-world
   },
 }

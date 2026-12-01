@@ -14,8 +14,9 @@ the CI artifact / Releases) and double-click it:
 2. Click **Установить**. It installs UE4SS (if missing), the mod, and the bridge
    with a **prebuilt network runtime** — no compiler, no manual steps.
 3. It creates a desktop shortcut **«Supraland Online (мост)»** and enables the mod.
-4. Launch the bridge (shortcut), then the game. Host: `so.host` (F7); friend:
-   `so.join <host-Radmin-IP>` (F8).
+4. Launch the bridge (shortcut), then the game. Press **F6** to open the visible
+   interface panel (status, players, ping, controls). Host: **F7** (`so.host`);
+   friend: **F8** (`so.join <host-Radmin-IP>`). Press **F6** again to hide it.
 
 Everyone playing runs the installer once. Then set up Radmin VPN
 ([RADMIN_SETUP.md](RADMIN_SETUP.md)) and play. The rest of this document covers
@@ -107,10 +108,15 @@ note the host's `26.x.x.x` IP.
 
 1. Start the bridge: `Mods\SupralandOnline\bridge\run_bridge.bat` (leave open).
 2. Launch Supraland and **load your save** (be in the world).
-3. In the UE4SS console (or in-game console):
-   - Host: `so.host` or **F7**
-   - Friend: `so.join 26.x.x.x` (host's Radmin IP) or **F8**
-4. `so.status` / **F10** shows players, world entity count, shared coins, ping.
+3. Press **F6** (or `so.menu`) to open the **visible interface panel** — it shows
+   session status, the player list, coins, ping, and a controls reference. Press
+   **F6** again to hide it. If UMG is unavailable on your build it automatically
+   falls back to on-screen text, so the status stays visible either way.
+4. Start playing from the panel (or the UE4SS / in-game console):
+   - Host: **F7** or `so.host`
+   - Friend: **F8** or `so.join 26.x.x.x` (host's Radmin IP)
+5. `so.status` / **F10** prints players, world entity count, shared coins, ping to
+   the console; the F6 panel shows the same live.
 
 ## 5. Calibrate (one-time, per game version)
 
@@ -127,6 +133,7 @@ class/property names vary. See [CALIBRATION.md](CALIBRATION.md):
 | Bridge: "LuaSocket not found" | Build/download the runtime (step 2). |
 | Friend can't connect | Same Radmin network? Correct `26.x.x.x` IP? Allow the bridge through Windows Firewall (see RADMIN_SETUP). |
 | No console | `ConsoleEnabled=1`, `GuiConsoleEnabled=1` in `UE4SS-settings.ini`. |
+| F6 panel doesn't appear | Be in-world (load a save). Check `UE4SS.log` for "overlay panel constructed"; if it says "using on-screen text fallback", the status draws as screen text instead. Set `config.ui.show_on_start=true` to auto-open. |
 | World objects don't sync | Calibrate `bindings.lua` (CALIBRATION.md). |
 | Avatars invisible | Some builds restrict spawning; set `spawn_avatars=false` or see LIMITATIONS.md. |
 | Mod not loaded | Check `mods.txt` has `SupralandOnline : 1` and `enabled.txt` exists. |

@@ -1,0 +1,208 @@
+-- Visible in-game interface: a UMG panel (title + live status + controls) that
+-- toggles with F6 / so.menu. Built from engine UMG classes via StaticConstructObject
+-- (the verified UE4SS pattern: UserWidget -> WidgetTree -> CanvasPanel -> Border ->
+-- VerticalBox -> TextBlocks). If UMG construction is unavailable on a given build,
+-- it falls back to on-screen text (PrintString) so the interface still works.
+--
+-- All game touches are guarded (pcall + IsValid) and run on the game thread.
+local UE = require("game.ue")
+local Log = require("util.log")
+local HudModel = require("ui.hud_model")
+
+local Overlay = {}
+Overlay.__index = Overlay
+
+local function find_class(path)
+  local ok, c = pcall(function() return StaticFindObject(path) end)
+  if ok and UE.is_valid(c) then return c end
+  return nil
+end
+
+function Overlay.new(controller, config)
+  return setmetatable({
+    controller = controller,
+    config = config or {},
+    visible = false,
+    built = false,
+    failed = false,
+    widget = nil,
+    status_text = nil,
+    _keep = {},                 -- root created UObjects against UE GC
+    last_refresh = 0,
+    refresh_interval = 0.5,
+  }, Overlay)
+end
+
+-- ---- state gathering (pure; reads the controller) ----
+function Overlay:_state()
+  local c = self.controller
+  local ses = nil
+  if c.get_session then ses = c.get_session() end
+  return {
+    bridge_alive = c.bridge_alive and c.bridge_alive() or false,
+    in_game = c.in_game and c.in_game() or false,
+    session = ses,
+    default_ip = self.config.default_host_ip,
+  }
+end
+
+-- ---- UMG construction ----
+function Overlay:_make(class, outer)
+  local ok, obj = pcall(function() return StaticConstructObject(class, outer) end)
+  if ok and UE.is_valid(obj) then
+    self._keep[#self._keep + 1] = obj
+    return obj
+  end
+  return nil
+end
+
+function Overlay:_text(parent, str, size, color)
+  local C_TextBlock = find_class("/Script/UMG.TextBlock")
+  if not C_TextBlock then return nil end
+  local tb = self:_make(C_TextBlock, parent)
+  if not tb then return nil end
+  pcall(function() tb:SetText(FText(str)) end)
+  pcall(function()
+    tb:SetColorAndOpacity({ SpecifiedColor = color or { R = 0.92, G = 0.96, B = 1, A = 1 }, ColorUseRule = 0 })
+  end)
+  pcall(function()
+    local font = tb.Font
+    if font then font.Size = size or 16; tb.Font = font end
+  end)
+  pcall(function() parent:AddChildToVerticalBox(tb) end)
+  return tb
+end
+
+function Overlay:_build()
+  if self.built or self.failed then return end
+  local ok, err = pcall(function()
+    local C_UserWidget  = find_class("/Script/UMG.UserWidget")
+    local C_WidgetTree  = find_class("/Script/UMG.WidgetTree")
+    local C_CanvasPanel = find_class("/Script/UMG.CanvasPanel")
+    local C_Border      = find_class("/Script/UMG.Border")
+    local C_VerticalBox = find_class("/Script/UMG.VerticalBox")
+    assert(C_UserWidget and C_WidgetTree and C_CanvasPanel and C_Border and C_VerticalBox, "UMG classes not found")
+    local pc = UE.player_controller()
+    assert(pc, "no player controller")
+
+    -- Construct the widget outered to the controller so GetWorld resolves; supply
+    -- the WidgetTree directly (avoids Initialize/PreConstruct which can crash).
+    local widget = self:_make(C_UserWidget, pc)
+    assert(widget, "widget construct failed")
+    local tree = self:_make(C_WidgetTree, widget)
+    assert(tree, "tree construct failed")
+    widget.WidgetTree = tree
+    pcall(function() widget:SetOwningPlayer(pc) end)
+
+    local canvas = self:_make(C_CanvasPanel, tree)
+    assert(canvas, "canvas construct failed")
+    tree.RootWidget = canvas
+
+    local border = self:_make(C_Border, tree)
+    assert(border, "border construct failed")
+    local slot = canvas:AddChild(border)
+    pcall(function()
+      slot:SetAnchors({ Minimum = { X = 0, Y = 0 }, Maximum = { X = 0, Y = 0 } })
+      slot:SetAlignment({ X = 0, Y = 0 })
+      slot:SetPosition({ X = 24, Y = 24 })
+    end)
+    pcall(function() border:SetBrushColor({ R = 0.04, G = 0.06, B = 0.10, A = 0.88 }) end)
+    pcall(function() border:SetPadding({ Left = 18, Top = 14, Right = 18, Bottom = 14 }) end)
+
+    local vbox = self:_make(C_VerticalBox, tree)
+    assert(vbox, "vbox construct failed")
+    border:AddChild(vbox)
+
+    self:_text(vbox, "SUPRALAND ONLINE", 22, { R = 1, G = 0.82, B = 0.4, A = 1 })
+    self.status_text = self:_text(vbox, "...", 16)
+    self:_text(vbox, " ", 8)
+    for _, line in ipairs(HudModel.help_lines(self.config)) do
+      self:_text(vbox, line, 14, { R = 0.72, G = 0.8, B = 0.9, A = 1 })
+    end
+
+    widget:AddToViewport(1000)
+    pcall(function() widget:SetVisibility(0) end)   -- 0 = Visible
+    self.widget = widget
+    self.built = true
+    Log.info("in-game overlay panel constructed (UMG)")
+  end)
+  if not ok then
+    self.failed = true
+    Log.warn("UMG overlay unavailable; using on-screen text fallback: " .. tostring(err))
+  end
+end
+
+-- ---- show / hide / toggle ----
+function Overlay:show()
+  self.visible = true
+  if not UE.available() then return end
+  UE.on_game_thread(function()
+    self:_build()
+    if self.widget and UE.is_valid(self.widget) then
+      pcall(function() self.widget:SetVisibility(0) end)
+    end
+    self:_refresh_now()
+  end)
+end
+
+function Overlay:hide()
+  self.visible = false
+  if self.widget and UE.is_valid(self.widget) then
+    UE.on_game_thread(function() pcall(function() self.widget:SetVisibility(2) end) end) -- 2 = Hidden
+  end
+end
+
+function Overlay:toggle()
+  if self.visible then self:hide() else self:show() end
+end
+
+-- ---- refresh ----
+function Overlay:_refresh_now()
+  local state = self:_state()
+  if self.built and self.status_text and UE.is_valid(self.status_text) then
+    local txt = table.concat(HudModel.status_lines(state), "\n")
+    pcall(function() self.status_text:SetText(FText(txt)) end)
+  elseif self.failed then
+    -- Fallback: draw the interface as on-screen text.
+    local ks = UE.kismet_system()
+    local pc = UE.player_controller()
+    if ks and pc then
+      local lines = { HudModel.compact(state) }
+      for _, l in ipairs(HudModel.status_lines(state)) do lines[#lines + 1] = l end
+      for _, l in ipairs(HudModel.help_lines(self.config)) do lines[#lines + 1] = l end
+      for i, l in ipairs(lines) do
+        pcall(function()
+          ks:PrintString(pc, l, true, false, { R = 0.4, G = 0.85, B = 1.0, A = 1.0 }, 1.2)
+        end)
+        if i > 24 then break end
+      end
+    end
+  end
+end
+
+-- Called from the main pump loop; refreshes the visible panel periodically.
+function Overlay:refresh(now)
+  if not self.visible then return end
+  now = now or os.clock()
+  if now - self.last_refresh < self.refresh_interval then return end
+  self.last_refresh = now
+  if not UE.available() then return end
+  UE.on_game_thread(function() self:_refresh_now() end)
+end
+
+-- Hot-reload / session cleanup.
+function Overlay:destroy()
+  if self.widget and UE.is_valid(self.widget) then
+    UE.on_game_thread(function()
+      pcall(function() self.widget:RemoveFromParent() end)
+      pcall(function() self.widget:SetVisibility(2) end)
+    end)
+  end
+  self.widget = nil
+  self.status_text = nil
+  self._keep = {}
+  self.built = false
+  self.visible = false
+end
+
+return Overlay

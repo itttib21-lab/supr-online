@@ -7,9 +7,9 @@ LuaSocket toolchain is built into `.toolchain/` (git-ignored).
 
 ```bash
 make toolchain     # build Lua 5.4 + LuaSocket (Linux/macOS; needs gcc, make, curl)
-make test          # unit + loopback integration  (31 tests)
+make test          # unit + loopback integration  (36 tests)
 make test-tcp      # real TCP + companion bridge   (4 tests)
-make test-all      # everything                    (35 tests)
+make test-all      # everything                    (40 tests)
 make sim           # scripted 5-player co-op demo over real TCP
 ```
 
@@ -34,6 +34,14 @@ Or run directly:
 - `test_integration.lua` — host + 3 clients over the in-memory loopback bus:
   concurrent + conflicting edits, late joiner, pooled progression, avatar
   replication, disconnect despawn.
+- `test_fullsync.lua` — host-authoritative dynamic entities (enemy/physics puppets
+  follow + removal), player vitals (health), auto-reconnect re-convergence,
+  on-demand resync drift healing, periodic keyframes.
+- `test_interface.lua` — the in-game interface: the pure HUD view-model
+  (`ui/hud_model.lua`) for offline/host/client status + controls reference, and the
+  UMG overlay (`ui/overlay.lua`) driven through the real `game/ue.lua` wrappers with
+  fake UE4SS globals — panel construction, live status refresh, show/hide toggle,
+  destroy, and the on-screen-text fallback when UMG classes are unavailable.
 
 ### `tests/run_tcp.lua` (real sockets + files)
 - `test_tcp.lua` — host + 3 clients + late joiner over **real TCP loopback**;

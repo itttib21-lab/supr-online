@@ -29,11 +29,16 @@ if _G.__SupralandOnlineBridge then
   pcall(function() _G.__SupralandOnlineBridge:stop() end)
   _G.__SupralandOnlineBridge = nil
 end
+if _G.__SupralandOnlineOverlay then
+  pcall(function() _G.__SupralandOnlineOverlay:destroy() end)
+  _G.__SupralandOnlineOverlay = nil
+end
 _G.__SupralandOnlineToken = TOKEN
 
 local UE = require("game.ue")
 local BridgeAdapter = require("game.bridge_adapter")
 local Menu = require("ui.menu")
+local Overlay = require("ui.overlay")
 local IPC = require("util.ipc")
 
 -- IPC dir lives at the mod root (Mods/SupralandOnline/ipc), shared with bridge.
@@ -63,7 +68,18 @@ local function stop_session()
 end
 
 -- ---- controller (console commands + keybinds) ----
-local controller = { config = config }
+local controller = { config = config, bridge_alive = bridge_alive, in_game = in_game }
+
+-- Structured session snapshot for the visible interface (nil when offline).
+function controller.get_session()
+  if not M.bridge then return nil end
+  local st = M.bridge.status or {}
+  return {
+    role = st.role, id = st.id, world_count = st.world_count,
+    coins = st.coins, rtt = st.rtt,
+    peers = (M.bridge.peer_list and M.bridge:peer_list()) or {},
+  }
+end
 
 local function require_ready()
   if not UE.available() then Log.warn("UE4SS not available") return false end
@@ -146,6 +162,24 @@ function controller.set_config(key, value)
   Log.info("config." .. key .. " = " .. tostring(value))
 end
 
+-- ---- visible in-game interface (UMG panel, toggled with F6 / so.menu) ----
+local overlay = nil
+if not config.ui or config.ui.enabled ~= false then
+  overlay = Overlay.new(controller, config)
+  if config.ui and config.ui.refresh_interval then overlay.refresh_interval = config.ui.refresh_interval end
+  controller.overlay = overlay
+  _G.__SupralandOnlineOverlay = overlay
+end
+
+function controller.menu()
+  if overlay then
+    overlay:toggle()
+    Log.info("interface " .. (overlay.visible and "shown" or "hidden"))
+  else
+    Log.info("Interface disabled (set config.ui.enabled = true).")
+  end
+end
+
 -- ---- register interface ----
 if UE.available() then
   Menu.register(controller)
@@ -161,6 +195,21 @@ if _G.LoopAsync then
       local ok, err = pcall(function() M.bridge:pump() end)
       if not ok then Log.error("pump error:", err) end
     end
+    if overlay then
+      local ok, err = pcall(function() overlay:refresh() end)
+      if not ok then Log.error("overlay refresh error:", err) end
+    end
+    return false
+  end)
+end
+
+-- ---- optional: pop the interface open once you are in-world ----
+if overlay and config.ui and config.ui.show_on_start and _G.LoopAsync then
+  local shown = false
+  LoopAsync(1000, function()
+    if _G.__SupralandOnlineToken ~= TOKEN then return true end
+    if shown then return true end
+    if in_game() then shown = true; overlay:show(); return true end
     return false
   end)
 end

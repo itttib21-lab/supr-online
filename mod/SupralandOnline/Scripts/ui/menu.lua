@@ -1,7 +1,9 @@
--- In-game interface: console commands + keybinds + on-screen notifications.
--- (UE4SS Lua has no built-in ImGui; this interface works on every UE4SS build.)
+-- In-game interface: a visible UMG panel (F6 / so.menu) plus console commands,
+-- keybinds and on-screen notifications. The panel itself lives in ui/overlay.lua;
+-- this module wires the console/keybind surface to the controller.
 --
 -- Console (open with UE4SS's console key, default ` or F10):
+--   so.menu               toggle the visible interface panel (F6)
 --   so.host [port]        start hosting
 --   so.join <ip> [port]   join a friend's Radmin IP
 --   so.leave              leave / stop session
@@ -19,6 +21,7 @@ local Discovery = require("game.discovery")
 local Menu = {}
 
 local HELP = {
+  "so.menu               toggle the visible interface panel (F6)",
   "so.host [port]        start hosting",
   "so.join <ip> [port]   join a friend's Radmin IP (26.x.x.x)",
   "so.leave              leave / stop session",
@@ -47,7 +50,9 @@ function Menu.register(controller)
 
   RegisterConsoleCommandHandler("so", function(_cmd, parts, _ar)
     local sub = (parts[2] or "help"):lower()
-    if sub == "host" then
+    if sub == "menu" or sub == "ui" then
+      if controller.menu then controller.menu() else Log.warn("interface not available") end
+    elseif sub == "host" then
       controller.host(tonumber(parts[3]))
     elseif sub == "join" then
       local ip = parts[3]
@@ -90,6 +95,7 @@ function Menu.register(controller)
         end)
       end
     end
+    bind(kb.menu, function() if controller.menu then controller.menu() end end)
     bind(kb.host, function() controller.host() end)
     bind(kb.join, function() controller.join(controller.config.default_host_ip) end)
     bind(kb.leave, function() controller.leave() end)

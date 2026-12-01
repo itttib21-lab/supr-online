@@ -11,8 +11,8 @@
 
 ```
 ┌─────────────────────────── Supraland (UE4SS Lua) ───────────────────────────┐
-│ main.lua ── ui/menu.lua (console + keybinds)                                  │
-│     │                                                                        │
+│ main.lua ── ui/menu.lua (console + keybinds) ── ui/overlay.lua (F6 UMG panel) │
+│     │            ui/hud_model.lua (pure status/controls view-model)          │
 │     ▼                                                                        │
 │ game/bridge_adapter.lua ── game/supraland_adapter.lua ── game/ue.lua (UE4SS)  │
 │     │  (reads/writes UE4 actors; detects local changes as intents)            │
@@ -108,6 +108,33 @@ UE4SS runs the pump via `LoopAsync` (off the game thread). All UE4 object access
 is marshaled with `ExecuteInGameThread` and wrapped in `pcall` + `IsValid`
 (`game/ue.lua`). The bridge runs its own loop with non-blocking sockets
 (`settimeout(0)`), so it never blocks on I/O.
+
+## In-game interface (`ui/`)
+
+The visible interface is split into a **pure view-model** and a **renderer**:
+
+- `ui/hud_model.lua` — no UE4SS dependency. Formats the session status (role, id,
+  world count, coins, ping, peer list) and the controls reference into plain
+  strings. Unit-tested headless.
+- `ui/overlay.lua` — builds a UMG panel from engine classes via
+  `StaticConstructObject` (`UserWidget → WidgetTree → CanvasPanel → Border →
+  VerticalBox → TextBlocks`). This is the verified UE4SS pattern: constructing the
+  widget directly (rather than `WidgetBlueprintLibrary:Create`, which runs
+  `Initialize`/`PreConstruct` and can crash on some games) and supplying the
+  `WidgetTree` ourselves. Created UObjects are rooted in a keep-alive table and the
+  widget is added to the viewport so UE's GC cannot sweep Lua-only references.
+  Every game touch is `pcall` + `IsValid` guarded and marshaled onto the game
+  thread. If UMG construction fails on a given build, it **falls back to on-screen
+  text** (`KismetSystemLibrary:PrintString`) so status + controls stay visible.
+- `ui/menu.lua` — wires the console (`so.menu`, `so.host`, …) and keybinds
+  (**F6** toggle, F7–F10) to the controller.
+
+`main.lua` owns one `Overlay` instance, exposes `controller.get_session()` for the
+view-model, refreshes the visible panel from the pump loop (`config.ui.refresh_interval`),
+and destroys it on hot-reload. The panel is **read-only status + a controls
+reference**: actions are driven by the existing keybinds/console rather than
+per-widget click delegates (UE4SS Lua has no reliable per-widget `OnClicked`
+binding), which keeps the interface robust across game builds.
 
 ## Testing
 

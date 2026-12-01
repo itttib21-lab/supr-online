@@ -11,7 +11,7 @@ local json = require("util.json")
 local Protocol = {}
 
 Protocol.VERSION = 2          -- bump on breaking wire changes
-Protocol.MOD_VERSION = "0.2.0"
+Protocol.MOD_VERSION = "0.3.0"
 Protocol.MAX_FRAME = 8 * 1024 * 1024 -- 8 MiB hard cap (anti-corruption / abuse)
 
 -- Message types. Direction noted: C->H client to host, H->C host to client,
