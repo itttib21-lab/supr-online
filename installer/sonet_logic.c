@@ -241,6 +241,104 @@ void sn_ini_set(const char *in, const char *key, const char *val, char *out, siz
     sn_copy(out, n, buf);
 }
 
+/* ---- installed-mod version detection / upgrade planning ---- */
+
+/* Parse up to 4 dotted numeric components into v[]. Non-digits stop a component;
+ * a leading 'v'/'V' is skipped. Missing components stay 0. */
+static void parse_version(const char *s, int v[4]) {
+    v[0] = v[1] = v[2] = v[3] = 0;
+    if (!s) return;
+    while (*s == ' ' || *s == '\t' || *s == 'v' || *s == 'V') s++;
+    int i = 0;
+    while (*s && i < 4) {
+        if (isdigit((unsigned char)*s)) {
+            int n = 0;
+            while (isdigit((unsigned char)*s)) { n = n * 10 + (*s - '0'); s++; }
+            v[i++] = n;
+        } else if (*s == '.') {
+            s++;               /* digit branch already advanced i */
+        } else {
+            break;
+        }
+    }
+}
+
+int sn_version_cmp(const char *a, const char *b) {
+    int va[4], vb[4];
+    parse_version(a, va);
+    parse_version(b, vb);
+    for (int i = 0; i < 4; i++) {
+        if (va[i] != vb[i]) return va[i] < vb[i] ? -1 : 1;
+    }
+    return 0;
+}
+
+int sn_mod_installed(const char *mod_dir) {
+    char p[SN_MAXPATH];
+    sn_join(p, sizeof(p), mod_dir, "Scripts/main.lua");
+    if (sn_file_exists(p)) return 1;
+    sn_join(p, sizeof(p), mod_dir, "version.txt");
+    if (sn_file_exists(p)) return 1;
+    return 0;
+}
+
+/* Trim ASCII whitespace in place; returns the string. */
+static char *trim_ws(char *s) {
+    char *a = s;
+    while (*a == ' ' || *a == '\t' || *a == '\r' || *a == '\n') a++;
+    size_t n = strlen(a);
+    while (n > 0 && (a[n - 1] == ' ' || a[n - 1] == '\t' || a[n - 1] == '\r' || a[n - 1] == '\n')) a[--n] = 0;
+    return a;
+}
+
+int sn_read_mod_version(const char *mod_dir, char *out, size_t n) {
+    if (out && n) out[0] = 0;
+    char p[SN_MAXPATH];
+
+    /* 1) version.txt marker (written by the installer payload). */
+    sn_join(p, sizeof(p), mod_dir, "version.txt");
+    char *t = sn_read_text(p);
+    if (t) {
+        char *v = trim_ws(t);
+        if (*v) { sn_copy(out, n, v); free(t); return 1; }
+        free(t);
+    }
+
+    /* 2) Fall back to parsing Scripts/net/protocol.lua for MOD_VERSION = "x". */
+    sn_join(p, sizeof(p), mod_dir, "Scripts/net/protocol.lua");
+    t = sn_read_text(p);
+    if (!t) return 0;
+    const char *m = strstr(t, "MOD_VERSION");
+    int ok = 0;
+    if (m) {
+        const char *q = strchr(m, '"');
+        if (q) {
+            q++;
+            const char *e = strchr(q, '"');
+            if (e && e > q && (size_t)(e - q) < 64) {
+                char tmp[64];
+                size_t len = (size_t)(e - q);
+                memcpy(tmp, q, len); tmp[len] = 0;
+                /* sanity: must start with a digit */
+                if (isdigit((unsigned char)tmp[0])) { sn_copy(out, n, tmp); ok = 1; }
+            }
+        }
+    }
+    free(t);
+    return ok;
+}
+
+int sn_plan_install(const char *mod_dir, const char *new_version, char *old_out, size_t n) {
+    if (old_out && n) old_out[0] = 0;
+    if (!sn_mod_installed(mod_dir)) return SN_INSTALL_FRESH;
+    char old[64]; old[0] = 0;
+    int have = sn_read_mod_version(mod_dir, old, sizeof(old));
+    if (old_out && n) sn_copy(old_out, n, have ? old : "unknown");
+    if (!have) return SN_INSTALL_CLEAN;                 /* can't verify -> clean */
+    if (sn_version_cmp(old, new_version) == 0) return SN_INSTALL_SAME;
+    return SN_INSTALL_CLEAN;                            /* older/different -> clean */
+}
+
 /* ---- payload ---- */
 static uint32_t rd_u32(FILE *f) {
     unsigned char b[4];

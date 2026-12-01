@@ -21,10 +21,14 @@ echo "[1/5] Windows bridge runtime"
 bash tools/build_runtime_zig.sh
 
 echo "[2/5] staging payload"
+MOD_VERSION="$(sed -n 's/.*MOD_VERSION[[:space:]]*=[[:space:]]*"\([0-9.]*\)".*/\1/p' mod/SupralandOnline/Scripts/net/protocol.lua | head -n1)"
+if [ -z "$MOD_VERSION" ]; then echo "ERROR: cannot read MOD_VERSION from protocol.lua" >&2; exit 1; fi
+echo "       mod version: $MOD_VERSION"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 cp -r mod/SupralandOnline/Scripts "$STAGE/Scripts"
 cp mod/SupralandOnline/enabled.txt "$STAGE/enabled.txt"
+printf '%s\n' "$MOD_VERSION" > "$STAGE/version.txt"
 rm -rf bridge/ipc 2>/dev/null || true
 cp -r bridge "$STAGE/bridge"
 find "$STAGE" -name '*.pdb' -delete 2>/dev/null || true
@@ -40,6 +44,7 @@ python3 tools/make_payload.py "$STAGE" "$PAYLOAD"
 echo "[4/5] compiling installer (GUI, x64)"
 BASE="$ROOT/.toolchain/Setup_base.exe"
 $ZIG cc -target x86_64-windows-gnu -O2 -municode -Wl,--subsystem,windows \
+  -DMOD_VERSION="\"$MOD_VERSION\"" \
   installer/installer.c installer/sonet_logic.c -o "$BASE" \
   -luser32 -lgdi32 -lshell32 -lole32 -ladvapi32 -lwininet
 

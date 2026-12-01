@@ -12,7 +12,10 @@ the CI artifact / Releases) and double-click it:
 1. It **finds Supraland automatically** (Steam / GOG / Epic). If not found, click
    **Обзор…** and pick the game folder.
 2. Click **Установить**. It installs UE4SS (if missing), the mod, and the bridge
-   with a **prebuilt network runtime** — no compiler, no manual steps.
+   with a **prebuilt network runtime** — no compiler, no manual steps. If an
+   **older version** of the mod is already installed, the installer detects it
+   and **automatically deletes the old mod folder** before installing the new
+   one (обновление поверх старой версии — без ручного удаления).
 3. It creates a desktop shortcut **«Supraland Online (мост)»** and enables the mod.
 4. Launch the bridge (shortcut), then the game. Press **F6** to open the visible
    interface panel (status, players, ping, controls). Host: **F7** (`so.host`);

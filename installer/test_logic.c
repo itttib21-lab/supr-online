@@ -73,6 +73,52 @@ int main(int argc, char **argv) {
     sn_ini_set("[Section]\nFoo = 2\n", "GuiConsoleVisible", "1", out, sizeof(out));
     OK(strstr(out, "GuiConsoleVisible = 1") != NULL, "appended missing key");
 
+    printf("== version compare ==\n");
+    OK(sn_version_cmp("0.4.0", "0.4.0") == 0, "equal versions");
+    OK(sn_version_cmp("0.3.0", "0.4.0") < 0, "older < newer");
+    OK(sn_version_cmp("0.5.0", "0.4.0") > 0, "newer > older");
+    OK(sn_version_cmp("0.4.0", "0.10.0") < 0, "numeric not lexicographic");
+    OK(sn_version_cmp("1.0", "1.0.0") == 0, "missing components are 0");
+    OK(sn_version_cmp("v0.4.0", "0.4.0") == 0, "leading v ignored");
+    OK(sn_version_cmp("0.4.1", "0.4.0") > 0, "patch bump");
+
+    printf("== installed version detection ==\n");
+    system("rm -rf /tmp/sonet_modver_*");
+    char mv[64];
+    /* fresh: nothing installed */
+    OK(sn_mod_installed("/tmp/sonet_modver_fresh") == 0, "empty dir not installed");
+    OK(sn_plan_install("/tmp/sonet_modver_fresh", "0.4.0", mv, sizeof(mv)) == SN_INSTALL_FRESH, "fresh plan");
+    /* version.txt marker */
+    write_file("/tmp/sonet_modver_txt/version.txt", "0.3.0\n");
+    OK(sn_mod_installed("/tmp/sonet_modver_txt") == 1, "version.txt marks install");
+    OK(sn_read_mod_version("/tmp/sonet_modver_txt", mv, sizeof(mv)) == 1, "read version.txt");
+    EQS(mv, "0.3.0");
+    OK(sn_plan_install("/tmp/sonet_modver_txt", "0.4.0", mv, sizeof(mv)) == SN_INSTALL_CLEAN, "older -> clean");
+    EQS(mv, "0.3.0");
+    /* protocol.lua fallback (pre-version.txt installs) */
+    write_file("/tmp/sonet_modver_lua/Scripts/main.lua", "-- mod\n");
+    write_file("/tmp/sonet_modver_lua/Scripts/net/protocol.lua",
+               "local P = {}\nP.VERSION = 2\nP.MOD_VERSION = \"0.2.0\"\nreturn P\n");
+    OK(sn_mod_installed("/tmp/sonet_modver_lua") == 1, "main.lua marks install");
+    OK(sn_read_mod_version("/tmp/sonet_modver_lua", mv, sizeof(mv)) == 1, "parse protocol.lua");
+    EQS(mv, "0.2.0");
+    OK(sn_plan_install("/tmp/sonet_modver_lua", "0.4.0", mv, sizeof(mv)) == SN_INSTALL_CLEAN, "lua version older -> clean");
+    /* version.txt wins over protocol.lua */
+    write_file("/tmp/sonet_modver_both/version.txt", "0.4.0\n");
+    write_file("/tmp/sonet_modver_both/Scripts/main.lua", "-- mod\n");
+    write_file("/tmp/sonet_modver_both/Scripts/net/protocol.lua", "P.MOD_VERSION = \"0.1.0\"\n");
+    OK(sn_read_mod_version("/tmp/sonet_modver_both", mv, sizeof(mv)) == 1, "both markers read");
+    EQS(mv, "0.4.0");
+    OK(sn_plan_install("/tmp/sonet_modver_both", "0.4.0", mv, sizeof(mv)) == SN_INSTALL_SAME, "same version -> in place");
+    /* installed but no version info anywhere -> clean install */
+    write_file("/tmp/sonet_modver_nover/Scripts/main.lua", "-- ancient mod\n");
+    OK(sn_plan_install("/tmp/sonet_modver_nover", "0.4.0", mv, sizeof(mv)) == SN_INSTALL_CLEAN, "unknown version -> clean");
+    EQS(mv, "unknown");
+    /* downgrade also cleans (different version) */
+    write_file("/tmp/sonet_modver_newer/version.txt", "0.9.0\n");
+    OK(sn_plan_install("/tmp/sonet_modver_newer", "0.4.0", mv, sizeof(mv)) == SN_INSTALL_CLEAN, "different/newer -> clean");
+    system("rm -rf /tmp/sonet_modver_*");
+
     printf("== payload round-trip ==\n");
     if (argc > 1) {
         FILE *f = fopen(argv[1], "rb");
@@ -86,6 +132,8 @@ int main(int argc, char **argv) {
             OK(sn_file_exists("/tmp/sonet_payload_out/Scripts/main.lua"), "main.lua present");
             OK(sn_file_exists("/tmp/sonet_payload_out/enabled.txt"), "enabled.txt present");
             OK(sn_file_exists("/tmp/sonet_payload_out/bridge/runtime/lua.exe"), "runtime lua.exe present");
+            OK(sn_read_mod_version("/tmp/sonet_payload_out", mv, sizeof(mv)) == 1, "payload version.txt readable");
+            printf("  payload mod version: %s\n", mv);
             fclose(f);
         }
     } else {

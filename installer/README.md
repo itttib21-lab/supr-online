@@ -10,7 +10,11 @@
    layouts.
 3. **Extracts the mod + companion bridge** (with a **prebuilt Windows Lua 5.4 +
    LuaSocket runtime** — no compiler needed by the user) into the game's `Mods`
-   folder.
+   folder. If an **older version** of the mod is already installed, it is
+   detected (via `version.txt`, falling back to `MOD_VERSION` in
+   `Scripts/net/protocol.lua`) and **automatically deleted** before the new one
+   is extracted, so no stale files survive. Same version → files refreshed in
+   place; no version info → treated as old and cleaned.
 4. **Enables the mod** (`mods.txt` + `enabled.txt`), turns on the UE4SS console,
    and creates a desktop shortcut to launch the bridge.
 5. Requests **admin rights** (UAC) only when the game folder isn't writable.
@@ -37,6 +41,9 @@ The script:
 - cross-compiles the Windows bridge runtime (`tools/build_runtime_zig.sh`):
   `lua.exe`, `lua54.dll`, `socket/core.dll`, `mime/core.dll`,
 - cross-compiles the GUI installer (`installer.c` + `sonet_logic.c`),
+- reads `MOD_VERSION` from `Scripts/net/protocol.lua`, stamps it into the
+  payload as `version.txt` and into the exe via `-DMOD_VERSION` (used for
+  old-version detection),
 - packs the mod + bridge + runtime into a payload (`tools/make_payload.py`) and
   appends it with a `SONETPK1` trailer.
 
@@ -45,8 +52,8 @@ The script:
 | File | Purpose |
 |------|---------|
 | `installer.c` | Win32 GUI + game detection + UE4SS install + orchestration |
-| `sonet_logic.c/.h` | portable logic (VDF parse, paths, mods.txt/INI, payload) |
-| `test_logic.c` | Linux unit tests for the portable logic (28 checks) |
+| `sonet_logic.c/.h` | portable logic (VDF parse, paths, mods.txt/INI, version detect, payload) |
+| `test_logic.c` | Linux unit tests for the portable logic (46 checks; 53 with payload) |
 
 ### Tests
 

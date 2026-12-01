@@ -37,6 +37,13 @@
 #define UE4SS_VER   "v3.0.1"
 #define MOD_NAME    "SupralandOnline"
 
+/* Version of the mod embedded in this installer. The build script derives it
+ * from Scripts/net/protocol.lua and passes -DMOD_VERSION="x.y.z"; the fallback
+ * keeps manual builds working. Used to detect + auto-remove an older install. */
+#ifndef MOD_VERSION
+#define MOD_VERSION "0.4.0"
+#endif
+
 #define WM_APP_LOG   (WM_APP + 1)
 #define WM_APP_DONE  (WM_APP + 2)
 #define WM_APP_PATH  (WM_APP + 3)
@@ -391,6 +398,18 @@ static void make_shortcut(const char *mods_dir) {
     logf("Ярлык моста создан на рабочем столе.");
 }
 
+/* Recursively remove a directory tree (used to clean an old mod version).
+ * Uses PowerShell Remove-Item -Force, consistent with the other tree ops here.
+ * Returns the PowerShell exit code (0 on success). */
+static int remove_tree(const char *dir) {
+    char esc[SN_MAXPATH * 2], cmd[SN_MAXPATH * 4 + 256];
+    ps_escape(dir, esc, sizeof(esc));
+    snprintf(cmd, sizeof(cmd),
+        "if (Test-Path -LiteralPath '%s') { Remove-Item -LiteralPath '%s' -Recurse -Force -ErrorAction SilentlyContinue }",
+        esc, esc);
+    return run_ps(cmd);
+}
+
 /* ---- install worker ---- */
 static DWORD WINAPI install_thread(LPVOID param) {
     char *exe_path = (char *)param;
@@ -408,6 +427,25 @@ static DWORD WINAPI install_thread(LPVOID param) {
     sn_mkdirs(mods_dir);
     char mod_dir[SN_MAXPATH]; sn_join(mod_dir, sizeof(mod_dir), mods_dir, MOD_NAME);
     logf("Папка модов: %s", mods_dir);
+
+    /* Detect an existing install and auto-remove an old version before laying
+     * down the new one, so no stale files from previous releases survive. */
+    char old_ver[64];
+    int plan = sn_plan_install(mod_dir, MOD_VERSION, old_ver, sizeof(old_ver));
+    if (plan == SN_INSTALL_CLEAN) {
+        logf("Обнаружен установленный мод SupralandOnline (версия %s).", old_ver);
+        logf("Устанавливаю новую версию %s — удаляю старую копию мода…", MOD_VERSION);
+        remove_tree(mod_dir);
+        if (sn_mod_installed(mod_dir)) {
+            logf("Не удалось удалить старую копию мода. Закройте игру и мост, затем повторите.");
+            PostMessageW(g_hwnd, WM_APP_DONE, 0, 0); free(exe_path); return 1;
+        }
+        logf("Старая версия удалена.");
+    } else if (plan == SN_INSTALL_SAME) {
+        logf("Мод версии %s уже установлен — обновляю файлы на месте.", MOD_VERSION);
+    } else {
+        logf("Устанавливаю Supraland Online %s (чистая установка).", MOD_VERSION);
+    }
 
     if (!extract_self_payload(mod_dir, exe_path)) {
         PostMessageW(g_hwnd, WM_APP_DONE, 0, 0); free(exe_path); return 1;

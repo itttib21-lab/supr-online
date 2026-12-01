@@ -38,6 +38,29 @@ void sn_mods_txt(const char *in, char *out, size_t n);
  * Writes result to out. */
 void sn_ini_set(const char *in, const char *key, const char *val, char *out, size_t n);
 
+/* ---- installed-mod version detection / upgrade planning ---- */
+
+/* Compare dotted numeric versions ("0.4.0" vs "0.10.2"). Missing components
+ * count as 0; a leading 'v' is ignored. Returns -1 if a<b, 0 if equal, 1 if a>b. */
+int  sn_version_cmp(const char *a, const char *b);
+
+/* True if a mod looks installed under mod_dir (Scripts/main.lua or version.txt). */
+int  sn_mod_installed(const char *mod_dir);
+
+/* Read the installed mod version. Tries mod_dir/version.txt first, then parses
+ * Scripts/net/protocol.lua for MOD_VERSION = "x.y.z". Returns 1 and writes out
+ * on success, 0 if no version could be determined. */
+int  sn_read_mod_version(const char *mod_dir, char *out, size_t n);
+
+/* Install plan results. */
+#define SN_INSTALL_FRESH 0   /* no mod installed -> install clean */
+#define SN_INSTALL_SAME  1   /* same version installed -> overwrite in place */
+#define SN_INSTALL_CLEAN 2   /* old/different/unknown version -> remove first */
+
+/* Decide how to install `new_version` over whatever is in mod_dir. Writes the
+ * detected old version (or "unknown") to old_out. Returns one of SN_INSTALL_*. */
+int  sn_plan_install(const char *mod_dir, const char *new_version, char *old_out, size_t n);
+
 /* Self-extracting payload. Format (appended to exe):
  *   [entries...][u64 payload_offset][8-byte magic "SONETPK1"]   (last 16 bytes)
  * Each entry: [u32 name_len][name utf8][u64 data_len][data].
