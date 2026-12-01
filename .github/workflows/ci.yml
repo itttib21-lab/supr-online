@@ -59,3 +59,23 @@ jobs:
         with:
           name: SupralandOnline-mod
           path: release/*.zip
+
+  installer:
+    name: Windows installer (exe)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build deps
+        run: sudo apt-get update && sudo apt-get install -y build-essential curl python3-venv
+      - name: Build one-click installer
+        run: bash tools/build_installer.sh
+      - name: Test installer logic
+        run: |
+          cd installer
+          gcc -O2 -o /tmp/test_logic test_logic.c sonet_logic.c
+          /tmp/test_logic SupralandOnline-Setup.exe
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SupralandOnline-Setup
+          path: installer/SupralandOnline-Setup.exe

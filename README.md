@@ -44,6 +44,13 @@ Radmin VPN. Мод внутри игры читает/пишет объекты 
 
 ### Быстрый старт
 
+**Самый простой способ (Windows):** скачайте и запустите
+[`installer/SupralandOnline-Setup.exe`](installer/) — он сам найдёт игру, поставит
+UE4SS, мод и мост с готовым сетевым рантаймом, включит мод и создаст ярлык моста.
+Ничего компилировать не нужно. Каждый игрок запускает установщик один раз.
+
+Вручную:
+
 1. Установите **UE4SS** для Supraland и **Radmin VPN** (см. [`docs/INSTALL.md`](docs/INSTALL.md)
    и [`docs/RADMIN_SETUP.md`](docs/RADMIN_SETUP.md)). Все игроки — в одной сети Radmin.
 2. Установите мод:
@@ -104,6 +111,13 @@ for what is verified vs. what needs per-version calibration.
 
 ### Quick start
 
+**Easiest (Windows):** download and run
+[`installer/SupralandOnline-Setup.exe`](installer/) — it finds the game, installs
+UE4SS + the mod + the bridge (with a prebuilt network runtime), enables the mod,
+and creates a bridge shortcut. No compiler needed. Each player runs it once.
+
+Manually:
+
 1. Install **UE4SS** for Supraland and **Radmin VPN** ([`docs/INSTALL.md`](docs/INSTALL.md),
    [`docs/RADMIN_SETUP.md`](docs/RADMIN_SETUP.md)). Everyone joins the same Radmin network.
 2. Install the mod: `powershell -ExecutionPolicy Bypass -File install.ps1`
@@ -140,6 +154,7 @@ mod/SupralandOnline/      UE4SS mod (Lua): sync core + UE4 bindings + UI
     ui/                   console commands + keybinds
 bridge/                   companion bridge (standalone Lua + LuaSocket)
 cppmod/                   optional single-process C++ transport (advanced)
+installer/                one-click Windows installer (SupralandOnline-Setup.exe)
 tests/                    unit + real-TCP + bridge integration tests
 tools/                    build scripts, installer, simulator, packaging
 docs/                     setup, architecture, protocol, limitations

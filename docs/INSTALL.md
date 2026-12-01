@@ -4,6 +4,31 @@ Three pieces: **UE4SS** (mod loader), **this mod + bridge**, and **Radmin VPN**.
 Everyone in the session installs UE4SS + the mod + the bridge. Only the host needs
 to be reachable on the Radmin network (see [RADMIN_SETUP.md](RADMIN_SETUP.md)).
 
+## ⭐ Easiest: one-click installer (Windows)
+
+Download **`SupralandOnline-Setup.exe`** (from the repo's `installer/` folder or
+the CI artifact / Releases) and double-click it:
+
+1. It **finds Supraland automatically** (Steam / GOG / Epic). If not found, click
+   **Обзор…** and pick the game folder.
+2. Click **Установить**. It installs UE4SS (if missing), the mod, and the bridge
+   with a **prebuilt network runtime** — no compiler, no manual steps.
+3. It creates a desktop shortcut **«Supraland Online (мост)»** and enables the mod.
+4. Launch the bridge (shortcut), then the game. Host: `so.host` (F7); friend:
+   `so.join <host-Radmin-IP>` (F8).
+
+Everyone playing runs the installer once. Then set up Radmin VPN
+([RADMIN_SETUP.md](RADMIN_SETUP.md)) and play. The rest of this document covers
+the manual method and troubleshooting.
+
+> The installer downloads UE4SS from the official GitHub releases (or uses a
+> local `UE4SS*.zip` placed next to the exe). It asks for admin rights only if the
+> game folder needs them. It never touches your saves.
+
+---
+
+## Manual installation
+
 ## 1. Install UE4SS for Supraland
 
 Supraland is UE **4.26**, 64-bit, no anti-cheat — UE4SS works well.
