@@ -471,6 +471,15 @@ function SupralandAdapter:poll_intents()
       else
         local props = self:_read_props(t.actor, t.cat)
         if not props_equal(props, t.last_props) then
+          local prev = t.last_props
+          -- One-shot triggers (cutscene start / secret reveal) + pooled discovery.
+          local ev = self.bindings.detect_event and self.bindings.detect_event(t.cat, prev, props)
+          if ev then
+            q[#q + 1] = { kind = "event", name = ev, data = { id = id, type = t.cat.type } }
+            if t.cat.progress_member_key then
+              q[#q + 1] = { kind = "progress", op = "member", key = t.cat.progress_member_key, member = id }
+            end
+          end
           t.last_props = props
           q[#q + 1] = { kind = "set_entity", id = id, type = t.cat.type, props = props }
         end
@@ -507,9 +516,21 @@ function SupralandAdapter:queue_event(name, data)
 end
 
 function SupralandAdapter:apply_event(name, data)
-  -- Default: surface as a notification. Game-specific event playback can be
-  -- wired here (e.g. trigger a sound / cutscene) once calibrated.
-  Log.info("event:", name)
+  -- Calibrated client-side handler wins (play the sequence / reveal effect).
+  local handler = self.bindings.events and self.bindings.events[name]
+  if type(handler) == "function" then
+    local ok, err = pcall(handler, data, UE)
+    if not ok then Log.warn("event handler error:", name, err) end
+    return
+  end
+  -- Sensible defaults so co-op players still see story / secret moments.
+  if name == "cutscene" then
+    self:notify("Host triggered a cutscene")
+  elseif name == "secret_revealed" then
+    self:notify("Secret passage revealed!")
+  else
+    Log.info("event:", name)
+  end
 end
 
 function SupralandAdapter:notify(text)

@@ -7,9 +7,9 @@ LuaSocket toolchain is built into `.toolchain/` (git-ignored).
 
 ```bash
 make toolchain     # build Lua 5.4 + LuaSocket (Linux/macOS; needs gcc, make, curl)
-make test          # unit + loopback integration  (60 tests)
+make test          # unit + loopback integration  (67 tests)
 make test-tcp      # real TCP + companion bridge   (4 tests)
-make test-all      # everything                    (64 tests)
+make test-all      # everything                    (71 tests)
 make sim           # scripted 5-player co-op demo over real TCP
 ```
 
@@ -59,6 +59,12 @@ Or run directly:
   and closes, empty confirm rejected, cancel discards, keys ignored while
   inactive. `test_interface.lua` also checks the F11/`so.rename` help reference
   and that the overlay leaves the engine default font untouched.
+- `test_story_secrets.lua` — cutscenes + secret passages (v0.7.0): `secret` and
+  `sequence` category matching, the pure `Bindings.detect_event` transition
+  detector (fires once on reveal/play, not while already true, alias props),
+  pooled secret discoveries via the progression grow-only set (idempotent
+  merge), and client-side `apply_event` dispatch to a calibrated handler plus a
+  safe default notification path.
 
 ### `tests/run_tcp.lua` (real sockets + files)
 - `test_tcp.lua` — host + 3 clients + late joiner over **real TCP loopback**;

@@ -40,9 +40,15 @@ Bindings.progress_fields = {
 }
 ```
 
-- `kind`: `flag` | `count` | `lww`.
+- `kind`: `flag` | `count` | `lww` | `gset`.
 - `share`: if `true`, the merged shared value is **written back** to the local
   player property.
+
+Shipped active by default (v0.7.0): `secrets` (`gset`, `share=false`) — secret
+passage discoveries are pooled as a grow-only set when a `secret` actor reveals
+(the adapter adds the actor id as a member); and `story_stage` (`lww`,
+`share=false`) — cutscene/story stage syncs last-writer-wins without touching the
+game's own story logic. Set `share=true` only after verifying write-back safety.
 
 ### ⚠️ The coin-pooling caveat
 

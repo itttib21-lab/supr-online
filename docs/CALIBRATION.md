@@ -85,6 +85,38 @@ UFunction instead. Find function names via a UE4SS SDK dump, then:
 Coins/pickups use `on_remove = "hide"` (default) so a collected item disappears
 for everyone without destroying level state. Use `"destroy"` if you prefer.
 
+### Cutscenes & secret passages (v0.7.0)
+
+Two categories ship pre-wired:
+
+- `secret` — hidden doors/walls/floors/illusion passages. Reveal/open props sync
+  both ways; a reveal fires `secret_revealed` and pools the actor id into the
+  shared `secrets` grow-only set.
+- `sequence` — cutscene / level-sequence actors. Play state syncs; starting
+  playback fires `cutscene`.
+
+By default clients only get a **notification** for these events. To actually play
+the same cutscene / reveal on clients, calibrate a handler once you know the
+game's UFunction names (find them via `so.inspect` on the sequence/secret actor):
+
+```lua
+-- in bindings.lua, after the tables:
+Bindings.events.cutscene = function(data, UE)
+  UE.on_game_thread(function()
+    local info = ... -- locate the sequence actor by data.id
+    -- pcall(function() info.actor:Play() end)  -- real UFunction name varies
+  end)
+end
+Bindings.events.secret_revealed = function(data, UE)
+  -- optional: play a reveal sound / effect on clients
+end
+```
+
+The transition detector is data-driven: `event_on = { props={...}, value=true,
+event="name" }` on a category fires the event only when a watched prop flips to
+`value` (no re-fire while it stays true). Add `progress_member_key="secrets"` to
+also pool discoveries.
+
 ## Step 4 — progression fields
 
 ```

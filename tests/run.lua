@@ -17,6 +17,7 @@ require("test_interface")
 require("test_sync_quality")
 require("test_nametag")
 require("test_name_entry")
+require("test_story_secrets")
 
 print("== unit + loopback integration tests ==")
 local ok = H.run()

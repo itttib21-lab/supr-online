@@ -22,6 +22,14 @@
 --   read(actor, UE)   -> props table   (override automatic property reading)
 --   apply(actor, props, UE)            (override automatic property writing)
 --   on_remove(actor, UE)               (how to "collect"/hide; default: hide+disable)
+--   event_on = { props={...}|prop="X", value=V, event="name" }
+--                                      fire a one-shot event when a watched prop
+--                                      transitions to V (cutscene / secret reveal)
+--   progress_member_key = "secrets"    also pool the actor id into this grow-only
+--                                      progression set when event_on fires
+--
+-- Bindings.events[name] = function(data, UE)  -- client-side one-shot handlers
+-- Bindings.detect_event(cat, prev, new)       -- pure transition detector
 --
 -- Each PROGRESSION field:
 --   key    shared progression key
@@ -34,6 +42,17 @@
 local Bindings = {}
 
 Bindings.world = {
+  -- Secret passages / hidden walls / false floors / illusion doors. Listed FIRST
+  -- so "secretdoor"/"hiddendoor" match here rather than the generic door category.
+  -- Reveal/open state syncs both ways; a reveal also fires a one-shot event and
+  -- pools the discovery into shared progression (grow-only set, key "secrets").
+  {
+    type = "secret",
+    class_patterns = { "secret", "hidden", "passage", "falsewall", "fakefloor", "illusion", "reveal", "camouflage", "hiddendoor" },
+    props = { "bRevealed", "Revealed", "bDiscovered", "Discovered", "bOpen", "Open", "bHidden", "Hidden", "bActive", "Active" },
+    event_on = { props = { "bRevealed", "Revealed", "bDiscovered", "Discovered", "bOpen", "Open" }, value = true, event = "secret_revealed" },
+    progress_member_key = "secrets",
+  },
   {
     type = "door",
     class_patterns = { "door", "gate" },
@@ -100,7 +119,38 @@ Bindings.world = {
     class_patterns = { "checkpoint", "respawnpoint", "savepoint" },
     props = { "bActive", "Active", "bReached" },
   },
+  -- Cutscenes / cinematics / level sequences. Play state syncs; starting playback
+  -- fires a one-shot "cutscene" event so clients can react (notify or, once
+  -- calibrated, play the same sequence via Bindings.events.cutscene).
+  {
+    type = "sequence",
+    class_patterns = { "levelsequence", "cutscene", "cinematic", "sequenceactor", "matinee" },
+    props = { "bPlayed", "bFinished", "bActive", "IsPlaying", "bPlaying", "bPaused" },
+    event_on = { props = { "bActive", "IsPlaying", "bPlaying", "Active" }, value = true, event = "cutscene" },
+  },
 }
+
+-- One-shot event handlers (host broadcasts, every client runs these). Override
+-- to actually play game content once calibrated, e.g.:
+--   Bindings.events.cutscene = function(data, UE)
+--     -- find the sequence actor by data.id and call its Play UFunction
+--   end
+-- By default the adapter surfaces cutscene / secret events as notifications.
+Bindings.events = {}
+
+-- Data-driven one-shot trigger: returns the event name when a watched prop
+-- transitions to `value` (prev ~= value, new == value), else nil. Pure/testable.
+function Bindings.detect_event(cat, prev, new)
+  local eo = cat and cat.event_on
+  if not eo then return nil end
+  local names = eo.props or { eo.prop }
+  for _, n in ipairs(names) do
+    if n and (new or {})[n] == eo.value and (prev or {})[n] ~= eo.value then
+      return eo.event
+    end
+  end
+  return nil
+end
 
 -- Types the host simulates and streams as dynamic transforms. A category is
 -- dynamic when its `dynamic` flag is set (see above). `dynamic_only` categories
@@ -112,6 +162,12 @@ Bindings.world = {
 -- have verified it doesn't double-count (see docs/PROGRESSION.md).
 Bindings.progress_fields = {
   { key = "coins", prop = "Coins", kind = "count", share = false },
+  -- Discovered secret passages pool as a grow-only set (members added by the
+  -- adapter when a "secret" actor reveals). Monotonic + safe to share.
+  { key = "secrets", prop = nil, kind = "gset", share = false },
+  -- Story / cutscene stage syncs last-writer-wins. share=false keeps the game's
+  -- own story logic untouched; set share=true only after verifying write-back.
+  { key = "story_stage", prop = "StoryStage", kind = "lww", share = false },
   -- Ability/upgrade flags are monotonic and SAFE to pool (share=true). Rename
   -- `prop` to match your build via so.dumpplayer, then uncomment. Supraland's
   -- upgrade names vary; these are common candidates:

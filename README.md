@@ -21,6 +21,10 @@ Supraland — одиночная игра на Unreal Engine 4.26 без вст�
   его IP в Radmin VPN.
 - **Синхронизация мира.** Двери, сундуки, монеты, переключатели, разрушаемые
   объекты, лифты, ключи и чекпоинты синхронизируются между всеми.
+- **Катсцены и секретные проходы.** Скрытые двери/стены/полы и секреты
+  синхронизируются; открытие секрета и запуск катсцены рассылаются как события
+  (уведомление + возможность проиграть на клиентах), а найденные секреты копятся
+  в общем прогрессе.
 - **Враги и физические блоки.** Хост симулирует ИИ/физику и стримит позиции;
   друзья видят их как интерполированные «марионетки» (полная синхронизация).
 - **Общий прогресс.** Способности, открытия и (опционально) монеты объединяются
@@ -46,7 +50,7 @@ Radmin VPN. Мод внутри игры читает/пишет объекты 
 мостом через локальный файловый «почтовый ящик». **Ничего компилировать не нужно**
 (готовый рантайм моста собирается скриптом или берётся из Releases).
 
-Сетевое ядро синхронизации **полностью покрыто тестами** (64 тестов, включая
+Сетевое ядро синхронизации **полностью покрыто тестами** (71 тестов, включая
 реальный TCP, снимок мира из 2000 объектов и сходимость 5 игроков). См.
 [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md) — что проверено, а что требует
 калибровки под вашу версию игры.
@@ -106,6 +110,10 @@ and no anti-cheat. This mod adds host-and-friends co-op:
   Friends connect to the host's Radmin VPN IP.
 - **World sync.** Doors, chests, coins, switches, breakables, elevators, keys, and
   checkpoints replicate to everyone.
+- **Cutscenes & secret passages.** Hidden doors/walls/floors and secrets sync;
+  revealing a secret or starting a cutscene broadcasts a one-shot event (client
+  notification + hookable playback), and discovered secrets pool into shared
+  progression.
 - **Enemies & physics blocks.** The host simulates AI/physics and streams
   transforms; friends see interpolated puppets (full synchronization).
 - **Shared progression.** Abilities, discoveries, and (optionally) coins pool via
@@ -137,7 +145,7 @@ The in-game mod reads/writes UE4 actors and exchanges state with the bridge over
 local file mailbox. **No C++ compilation is required** (the bridge runtime is
 built by a script or downloaded from Releases).
 
-The sync core is **fully tested** (64 tests, including real TCP, a 2000-object
+The sync core is **fully tested** (71 tests, including real TCP, a 2000-object
 world snapshot, and 5-player convergence). See [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md)
 for what is verified vs. what needs per-version calibration.
 
@@ -201,9 +209,9 @@ docs/                     setup, architecture, protocol, limitations
 
 ```bash
 make toolchain     # build local Lua 5.4 + LuaSocket (Linux/macOS)
-make test          # unit + loopback integration (60 tests)
+make test          # unit + loopback integration (67 tests)
 make test-tcp      # real TCP + companion bridge integration (4 tests)
-make test-all      # everything (64 tests)
+make test-all      # everything (71 tests)
 make sim           # headless 5-player co-op demo over real TCP
 make package       # build a release zip
 ```

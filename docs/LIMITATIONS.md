@@ -78,8 +78,17 @@ are not present in a headless Linux environment:
 
 - **Level-placed actors only.** World sync targets actors with stable object
   paths (doors, chests, coins, switches, breakables, enemies, movable blocks,
-  elevators, keys, checkpoints). Transient dynamically-spawned actors
+  elevators, keys, checkpoints, **secret passages / hidden walls**, and
+  **cutscene / level-sequence actors**). Transient dynamically-spawned actors
   (projectiles, particles) are not synced.
+- **Cutscenes / secrets are state + event sync, not guaranteed playback.** A
+  secret's reveal/open state and a sequence's play state replicate, and the
+  transition fires a one-shot event (`secret_revealed` / `cutscene`) that clients
+  surface as a notification by default. Actually *playing* the same cutscene or
+  reveal effect on clients requires a calibrated `Bindings.events.<name>` handler
+  (call the game's Play/reveal UFunction), because Supraland's sequence/trigger
+  names vary by version. Discovered secrets pool into shared progression
+  (`secrets` grow-only set).
 - **Enemies / physics are host-simulated.** The host runs their AI/physics and
   streams transforms; clients puppet them (local AI/physics disabled on first
   apply). This needs per-class calibration to neuter the right components —
