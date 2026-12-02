@@ -33,7 +33,10 @@ return {
   intent_burst = 400,      -- token-bucket capacity (absorbs normal play bursts)
 
   -- World sync.
-  spawn_avatars = true,    -- show remote players as character clones
+  spawn_avatars = true,    -- show remote players as clones of the host's character
+  show_nametags = true,    -- floating nickname above each remote player
+  nametag_height = 90,     -- cm above the avatar root (above the head)
+  nametag_size = 24,       -- world text size of the nickname
   rescan_interval = 3.0,   -- seconds between scans for newly streamed actors
 
   -- Reliability.

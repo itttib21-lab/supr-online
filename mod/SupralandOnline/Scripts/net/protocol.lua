@@ -17,7 +17,7 @@ local json = require("util.json")
 local Protocol = {}
 
 Protocol.VERSION = 3          -- bump on breaking wire changes (v3: host-time clock sync)
-Protocol.MOD_VERSION = "0.4.3" -- 0.4.3: reliable text interface by default (UMG panel opt-in, font fix)
+Protocol.MOD_VERSION = "0.5.0" -- 0.5.0: colored floating nicknames above remote players (host-character avatars)
 Protocol.MAX_FRAME = 8 * 1024 * 1024 -- 8 MiB hard cap (anti-corruption / abuse)
 
 -- Message types. Direction noted: C->H client to host, H->C host to client,

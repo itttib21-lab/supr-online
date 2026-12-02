@@ -15,6 +15,7 @@ local GameAdapter = require("game.adapter")
 local UE = require("game.ue")
 local Bindings = require("game.bindings")
 local Log = require("util.log")
+local Nametag = require("util.nametag")
 
 local SupralandAdapter = Class.extend(GameAdapter)
 
@@ -42,6 +43,8 @@ function SupralandAdapter:ctor(opts)
   self.actor_index = {}      -- id -> { actor, cat }  (client lookup)
   self.avatar_actors = {}    -- player id -> proxy actor
   self.avatar_vitals = {}    -- player id -> { hp, maxhp }
+  self.avatar_nametags = {}  -- player id -> floating nickname TextRenderActor
+  self._nametag_class = nil
   self.dyn_index = {}        -- id -> { actor, cat }  (dynamic entities)
   self.dyn_puppeted = {}     -- id -> true  (client: already neutered for puppeting)
   self.intent_queue = {}
@@ -80,6 +83,61 @@ function SupralandAdapter:_pawn_class()
   return self._pawn_class
 end
 
+-- Floating nickname above a remote avatar. Uses an engine TextRenderActor
+-- (3D text with a default font, so it renders without UMG construction). The
+-- avatar body stays the host's character model; only this nametag is tinted,
+-- with a stable per-player color. All UE touches are guarded / best-effort.
+function SupralandAdapter:_nametag_class()
+  if self._nametag_class and UE.is_valid(self._nametag_class) then return self._nametag_class end
+  local ok, c = pcall(function() return StaticFindObject("/Script/Engine.TextRenderActor") end)
+  if ok and UE.is_valid(c) then self._nametag_class = c end
+  return self._nametag_class
+end
+
+function SupralandAdapter:_spawn_nametag(id, name, pos)
+  if self.config.show_nametags == false then return end
+  local class = self:_nametag_class()
+  if not class then return end
+  local height = self.config.nametag_height or 90
+  local tag = UE.spawn_actor(class, { x = pos.x, y = pos.y, z = pos.z + height }, { pitch = 0, yaw = 0, roll = 0 })
+  if not tag then return end
+  pcall(function() tag:SetActorEnableCollision(false) end)
+  pcall(function() tag:SetActorTickEnabled(false) end)
+  -- ATextRenderActor exposes its UTextRenderComponent as `.TextRender`.
+  local comp = nil
+  pcall(function() comp = tag.TextRender end)
+  if not (comp and UE.is_valid(comp)) then
+    pcall(function()
+      local cc = StaticFindObject("/Script/Engine.TextRenderComponent")
+      if cc then comp = tag:GetComponentByClass(cc) end
+    end)
+  end
+  if comp and UE.is_valid(comp) then
+    local col = Nametag.fcolor(id)
+    pcall(function() comp:SetText(FText(tostring(name or id))) end)
+    pcall(function() comp:SetTextRenderColor(col) end)
+    pcall(function() comp.TextRenderColor = col end)
+    pcall(function() comp:SetWorldSize(self.config.nametag_size or 24) end)
+    pcall(function() comp:SetHorizontalAlignment(1) end)  -- center
+    pcall(function() comp:SetVerticalAlignment(1) end)    -- center
+  end
+  self.avatar_nametags[id] = tag
+end
+
+function SupralandAdapter:_update_nametag(id, pos)
+  local tag = self.avatar_nametags[id]
+  if not UE.is_valid(tag) then return end
+  local height = self.config.nametag_height or 90
+  UE.set_location(tag, { x = pos.x, y = pos.y, z = pos.z + height })
+  -- Billboard toward the local player so the name stays readable.
+  local pawn = UE.player_pawn()
+  local me = pawn and UE.get_location(pawn)
+  if me then
+    local yaw = math.deg(math.atan(me.y - pos.y, me.x - pos.x))
+    UE.set_rotation(tag, { pitch = 0, yaw = yaw, roll = 0 })
+  end
+end
+
 function SupralandAdapter:spawn_avatar(id, name)
   if self.config.spawn_avatars == false then return end
   if self.avatar_actors[id] then return end
@@ -103,6 +161,7 @@ function SupralandAdapter:spawn_avatar(id, name)
     end)
     pcall(function() proxy:Rename(nil, nil, 0) end)
     self.avatar_actors[id] = proxy
+    self:_spawn_nametag(id, name, pos)
     Log.info("spawned avatar proxy for", id, name or "")
   end)
 end
@@ -110,14 +169,24 @@ end
 function SupralandAdapter:update_avatar(id, xf)
   local proxy = self.avatar_actors[id]
   if not UE.is_valid(proxy) then return end
-  if xf.pos then UE.set_location(proxy, xf.pos) end
+  if xf.pos then
+    UE.set_location(proxy, xf.pos)
+    self:_update_nametag(id, xf.pos)
+  end
   if xf.rot then UE.set_rotation(proxy, xf.rot) end
 end
 
 function SupralandAdapter:despawn_avatar(id)
   local proxy = self.avatar_actors[id]
-  if proxy then UE.on_game_thread(function() UE.destroy_actor(proxy) end) end
+  local tag = self.avatar_nametags[id]
+  if proxy or tag then
+    UE.on_game_thread(function()
+      if proxy then UE.destroy_actor(proxy) end
+      if tag then UE.destroy_actor(tag) end
+    end)
+  end
   self.avatar_actors[id] = nil
+  self.avatar_nametags[id] = nil
 end
 
 -- ---- world enumeration / reading ----

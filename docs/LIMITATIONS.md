@@ -53,7 +53,10 @@ are not present in a headless Linux environment:
    class with collision/input disabled. Some builds may run side effects on spawn
    or restrict spawning; if avatars misbehave, set `spawn_avatars=false` (you
    still get world + progression sync) or refine the proxy in
-   `supraland_adapter.lua:spawn_avatar`.
+   `supraland_adapter.lua:spawn_avatar`. A floating nickname (`TextRenderActor`,
+   stable per-player color) is drawn above each head; it is best-effort and
+   billboarded toward you. Tune `nametag_height`/`nametag_size` or disable with
+   `show_nametags=false` in `config.lua`.
 3. **Property write semantics.** Setting a replicated property (e.g. `bOpen`)
    may not trigger the same visual/logic as the game's own interaction function.
    For stubborn actors, add a custom `apply(actor, props, UE)` in bindings that
