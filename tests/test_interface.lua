@@ -122,7 +122,9 @@ H.test("interface: UMG panel builds, shows status, and toggles", function()
   local size = slot_call("SetSize")
   H.ok((auto and auto.args[1] == true) or (size and size.args[1] and size.args[1].X > 0),
     "canvas slot is sized (auto-size or explicit) so the panel won't collapse")
-  H.ok(ov.status_text.Font.Size > 0, "status text has a non-zero font size")
+  -- Regression: the overlay must NOT rewrite the TextBlock Font (doing so drops
+  -- FontObject and renders no text). The fake default font stays untouched.
+  H.eq(ov.status_text.Font.Size, 0, "engine default font left untouched (no font rewrite)")
 
   -- Refresh updates the live status text.
   session.coins = 99
@@ -156,16 +158,17 @@ H.test("interface: falls back to on-screen text when UMG is unavailable", functi
   package.loaded["ui.overlay"] = nil
 end)
 
--- ---- default text renderer (reliable on every build; no UMG needed) ----
-H.test("interface: default text renderer draws status + controls via PrintString", function()
+-- ---- text renderer (opt-in fallback; no UMG needed) ----
+H.test("interface: text renderer draws status + controls via PrintString", function()
   local restore, _pc, ks = install_ue(true)
   package.loaded["ui.overlay"] = nil
   local Overlay = require("ui.overlay")
   local ov = Overlay.new(fake_controller(nil), {
     default_host_ip = "26.0.0.1",
+    renderer = "text",
     keybinds = { menu = "F6", host = "F7", join = "F8", leave = "F9", status = "F10" },
   })
-  H.eq(ov.renderer, "text", "default renderer is text")
+  H.eq(ov.renderer, "text", "explicit text renderer selected")
   ov:show()
   H.ok(ov.text_mode, "text mode active")
   H.ok(not ov.built, "no UMG panel built in text mode")
@@ -179,6 +182,28 @@ H.test("interface: default text renderer draws status + controls via PrintString
   H.ok(not ov.visible, "destroy hides the interface")
   restore()
   package.loaded["ui.overlay"] = nil
+end)
+
+H.test("interface: default renderer is the UMG panel", function()
+  local restore = install_ue(true)
+  package.loaded["ui.overlay"] = nil
+  local Overlay = require("ui.overlay")
+  local ov = Overlay.new(fake_controller(nil), { default_host_ip = "26.0.0.1" })
+  H.eq(ov.renderer, "umg", "no renderer specified -> umg")
+  H.ok(not ov.text_mode, "not in text mode by default")
+  ov:destroy()
+  restore()
+  package.loaded["ui.overlay"] = nil
+end)
+
+-- ---- in-interface nickname editor prompt ----
+H.test("interface: nickname editor prompt shows in the status block", function()
+  local lines = HudModel.status_lines({ bridge_alive = true, in_game = true, session = nil,
+    name_entry = "NEW NAME: Bob_   [Enter=ok  Esc=cancel  Backspace=del]" })
+  H.ok(lines[1]:find("NEW NAME: Bob_", 1, true), "name-entry prompt is shown first")
+  local help = table.concat(HudModel.help_lines({ keybinds = { rename = "F11" } }), "\n")
+  H.ok(help:find("F11", 1, true), "help lists the rename key")
+  H.ok(help:find("so.rename", 1, true), "help lists so.rename")
 end)
 
 -- ---- console command dispatch (regression: so.* + so <cmd>, UE4SS param layout) ----

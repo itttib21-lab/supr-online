@@ -11,6 +11,7 @@ local function yn(b) return b and "yes" or "no" end
 function HudModel.status_lines(s)
   s = s or {}
   local lines = {}
+  if s.name_entry then lines[#lines + 1] = s.name_entry end
   lines[#lines + 1] = "Bridge: " .. (s.bridge_alive and "running" or "NOT running (start run_bridge.bat)")
   lines[#lines + 1] = "In world: " .. yn(s.in_game)
   local ses = s.session
@@ -63,10 +64,12 @@ function HudModel.help_lines(cfg)
     (kb.leave or "F9") .. "  Leave session",
     (kb.status or "F10") .. "  Status to console",
     (kb.menu or "F6") .. "  Toggle this menu",
+    (kb.rename or "F11") .. "  Change your nickname (type, Enter=ok)",
     "---- Console (so.*) ----",
     "so.join <ip>   join a specific Radmin IP",
     "so.resync      re-sync the whole world",
     "so.chat <msg>  chat   |   so.name <n>  name",
+    "so.rename      open the nickname editor",
     "so.help        all commands",
   }
 end

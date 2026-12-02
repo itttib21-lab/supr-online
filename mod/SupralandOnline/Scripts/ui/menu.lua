@@ -58,6 +58,8 @@ local function dispatch(controller, sub, args)
     controller.chat(table.concat(args, " "))
   elseif sub == "name" then
     controller.set_name(table.concat(args, " "))
+  elseif sub == "rename" then
+    if controller.rename then controller.rename() else Log.warn("rename not available") end
   elseif sub == "set" then
     local rest = {}
     for i = 2, #args do rest[#rest + 1] = args[i] end
@@ -77,7 +79,7 @@ end
 -- Subcommands exposed both as "so <sub>" and as the documented "so.<sub>".
 local SUBCOMMANDS = {
   "menu", "ui", "host", "join", "leave", "stop", "status", "resync",
-  "chat", "say", "name", "set", "dumpactors", "inspect", "dumpplayer", "help",
+  "chat", "say", "name", "rename", "set", "dumpactors", "inspect", "dumpplayer", "help",
 }
 
 -- controller: { host, join, leave, status, chat, set_name, set_config, config }
@@ -124,6 +126,40 @@ function Menu.register(controller)
     bind(kb.join, function() controller.join(controller.config.default_host_ip) end)
     bind(kb.leave, function() controller.leave() end)
     bind(kb.status, function() controller.status() end)
+    bind(kb.rename, function() if controller.rename then controller.rename() end end)
+
+    -- Nickname typing. These callbacks no-op unless the name editor is open,
+    -- so normal gameplay keys are unaffected the rest of the time.
+    local function reg(key, fn)
+      RegisterKeyBind(key, function()
+        local ok, err = pcall(fn)
+        if not ok then Log.error("keybind error:", err) end
+      end)
+    end
+    local function namekey(kind, ch)
+      return function() if controller.name_key then controller.name_key(kind, ch) end end
+    end
+    -- Bind the first UE4SS Key name that exists for a physical key.
+    local function bind_any(names, fn)
+      for _, n in ipairs(names) do
+        local k = _G.Key[n]
+        if k then reg(k, fn); return end
+      end
+    end
+    for c = string.byte("A"), string.byte("Z") do
+      local ch = string.char(c)
+      bind_any({ ch }, namekey("char", ch))
+    end
+    local digit_names = { [0] = "Zero", [1] = "One", [2] = "Two", [3] = "Three", [4] = "Four",
+      [5] = "Five", [6] = "Six", [7] = "Seven", [8] = "Eight", [9] = "Nine" }
+    for d = 0, 9 do
+      local ch = tostring(d)
+      bind_any({ digit_names[d], ch }, namekey("char", ch))
+    end
+    bind_any({ "SpaceBar", "Space" }, namekey("char", " "))
+    bind_any({ "BackSpace", "Backspace" }, namekey("backspace"))
+    bind_any({ "Enter", "Return" }, namekey("confirm"))
+    bind_any({ "Escape", "Esc" }, namekey("cancel"))
   end
 
   Log.info("commands + keybinds registered (type 'so.help' or 'so help' in console)")

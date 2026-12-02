@@ -27,28 +27,10 @@ local function find_class(path)
   return nil
 end
 
--- Load a valid engine font so from-scratch UMG TextBlocks actually render text
--- (a null FontObject is the usual cause of an "empty" panel). Best-effort.
-local function load_engine_font()
-  local paths = {
-    "/Engine/EngineFonts/Roboto.Roboto",
-    "/Engine/EngineFonts/RobotoDistanceField.RobotoDistanceField",
-  }
-  for _, p in ipairs(paths) do
-    local ok, f = pcall(function() return StaticFindObject(p) end)
-    if ok and UE.is_valid(f) then return f end
-    if _G.LoadAsset then
-      local ok2, f2 = pcall(function() return LoadAsset(p) end)
-      if ok2 and UE.is_valid(f2) then return f2 end
-    end
-  end
-  return nil
-end
-
 function Overlay.new(controller, config)
   config = config or {}
-  local renderer = (config.ui and config.ui.renderer) or config.renderer or "text"
-  if renderer ~= "umg" then renderer = "text" end
+  local renderer = (config.ui and config.ui.renderer) or config.renderer or "umg"
+  if renderer ~= "text" then renderer = "umg" end
   return setmetatable({
     controller = controller,
     config = config,
@@ -60,7 +42,6 @@ function Overlay.new(controller, config)
     widget = nil,
     status_text = nil,
     _keep = {},                 -- root created UObjects against UE GC
-    _font = nil,                -- cached engine font for the UMG renderer
     last_refresh = 0,
     refresh_interval = 0.5,
   }, Overlay)
@@ -76,6 +57,7 @@ function Overlay:_state()
     in_game = c.in_game and c.in_game() or false,
     session = ses,
     default_ip = self.config.default_host_ip,
+    name_entry = c.name_entry_display and c.name_entry_display() or nil,
   }
 end
 
@@ -98,20 +80,10 @@ function Overlay:_text(parent, str, size, color)
   pcall(function()
     tb:SetColorAndOpacity({ SpecifiedColor = color or { R = 0.92, G = 0.96, B = 1, A = 1 }, ColorUseRule = 0 })
   end)
-  -- A from-scratch TextBlock can have a null FontObject -> no text renders.
-  -- Load the engine font once and assign it, then set the size. Try a direct
-  -- nested write and the struct round-trip; different builds honor one or other.
-  if self._font == nil then self._font = load_engine_font() or false end
-  local font_obj = self._font or nil
-  pcall(function() tb.Font.Size = size or 16 end)
-  pcall(function()
-    local font = tb.Font
-    if font then
-      if font_obj then font.FontObject = font_obj end
-      font.Size = size or 16
-      tb.Font = font
-    end
-  end)
+  -- NOTE: do NOT rewrite tb.Font. A from-scratch TextBlock inherits the engine
+  -- default font (valid FontObject) from its class default object; round-tripping
+  -- the Font struct through Lua can drop that FontObject and render NO text.
+  -- Leaving the default font untouched is what makes the labels actually show.
   pcall(function() parent:AddChildToVerticalBox(tb) end)
   return tb
 end
@@ -258,7 +230,6 @@ function Overlay:destroy()
   self.widget = nil
   self.status_text = nil
   self._keep = {}
-  self._font = nil
   self.built = false
   self.failed = false
   self.text_mode = (self.renderer == "text")

@@ -7,9 +7,9 @@ LuaSocket toolchain is built into `.toolchain/` (git-ignored).
 
 ```bash
 make toolchain     # build Lua 5.4 + LuaSocket (Linux/macOS; needs gcc, make, curl)
-make test          # unit + loopback integration  (50 tests)
+make test          # unit + loopback integration  (60 tests)
 make test-tcp      # real TCP + companion bridge   (4 tests)
-make test-all      # everything                    (54 tests)
+make test-all      # everything                    (64 tests)
 make sim           # scripted 5-player co-op demo over real TCP
 ```
 
@@ -54,6 +54,11 @@ Or run directly:
 - `test_nametag.lua` — per-player nickname colors (`util/nametag.lua`): normalized
   RGB, stable per id, distinct across players, bright/readable, and the 8-bit
   FColor conversion used by the UE4SS TextRenderActor setters.
+- `test_name_entry.lua` — the in-interface nickname editor (`ui/name_entry.lua`):
+  start/pre-fill, append/backspace, max length, confirm returns the typed name
+  and closes, empty confirm rejected, cancel discards, keys ignored while
+  inactive. `test_interface.lua` also checks the F11/`so.rename` help reference
+  and that the overlay leaves the engine default font untouched.
 
 ### `tests/run_tcp.lua` (real sockets + files)
 - `test_tcp.lua` — host + 3 clients + late joiner over **real TCP loopback**;

@@ -39,6 +39,7 @@ local UE = require("game.ue")
 local BridgeAdapter = require("game.bridge_adapter")
 local Menu = require("ui.menu")
 local Overlay = require("ui.overlay")
+local NameEntry = require("ui.name_entry")
 local IPC = require("util.ipc")
 
 -- IPC dir lives at the mod root (Mods/SupralandOnline/ipc), shared with bridge.
@@ -180,6 +181,56 @@ function controller.menu()
   else
     Log.info("Interface disabled (set config.ui.enabled = true).")
   end
+end
+
+-- ---- in-interface nickname editor (F11 / so.rename) ----
+-- Typing is captured by keybinds registered in ui/menu.lua; the prompt is drawn
+-- by the overlay. The new name is stored in config.player_name and applies on
+-- the next host/join (same semantics as so.name).
+local name_entry = NameEntry.new()
+controller.name_entry = name_entry
+
+local function refresh_ui()
+  if overlay then
+    overlay.last_refresh = 0
+    overlay:refresh(os.clock())
+  end
+end
+
+function controller.name_entry_display()
+  return name_entry:display()
+end
+
+function controller.rename()
+  if name_entry:is_active() then
+    name_entry:cancel()
+    Log.info("nickname edit cancelled")
+  else
+    name_entry:start(config.player_name)
+    if overlay and not overlay.visible then overlay:show() end
+    Log.info("nickname editor open: type a name, Enter=ok, Esc=cancel")
+  end
+  refresh_ui()
+end
+
+-- kind: "char" | "backspace" | "confirm" | "cancel"
+function controller.name_key(kind, ch)
+  if not name_entry:is_active() then return end
+  if kind == "char" then
+    name_entry:append(ch)
+  elseif kind == "backspace" then
+    name_entry:backspace()
+  elseif kind == "cancel" then
+    name_entry:cancel()
+    Log.info("nickname edit cancelled")
+  elseif kind == "confirm" then
+    local n = name_entry:confirm()
+    if n then
+      controller.set_name(n)
+      Log.info("nickname changed to " .. n)
+    end
+  end
+  refresh_ui()
 end
 
 -- ---- register interface ----
