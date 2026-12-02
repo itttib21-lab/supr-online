@@ -7,9 +7,9 @@ LuaSocket toolchain is built into `.toolchain/` (git-ignored).
 
 ```bash
 make toolchain     # build Lua 5.4 + LuaSocket (Linux/macOS; needs gcc, make, curl)
-make test          # unit + loopback integration  (110 tests)
+make test          # unit + loopback integration  (113 tests)
 make test-tcp      # real TCP + companion bridge   (5 tests)
-make test-all      # everything                    (115 tests)
+make test-all      # everything                    (118 tests)
 make sim           # scripted 5-player co-op demo over real TCP
 ```
 
@@ -105,6 +105,10 @@ Or run directly:
 - `test_auto_join.lua` — the v0.7.9 join-from-menu state machine (see above):
   menu detection, map candidates + retry pacing, exactly-once join, loading
   protection, opt-out, request replacement/cancel, and the give-up deadline.
+- `test_spawn_file.lua` — v0.7.10 startup regression: `main.lua` must load with
+  a missing / **empty** / corrupt `spawn_point.json` (the 0.7.8–0.7.9 "index a
+  nil value (global 'json')" abort), and a valid file restores the spawn point
+  into config.
 
 ### `tests/run_tcp.lua` (real sockets + files)
 - `test_tcp.lua` — host + 3 clients + late joiner over **real TCP loopback**;

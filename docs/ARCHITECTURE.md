@@ -335,6 +335,13 @@ pump:
    teleport to the host's starting-house spawn. A deadline
    (`menu_enter_timeout`, 45 s) gives up with a manual-load hint.
 
+**Startup robustness (v0.7.10).** The persisted `spawn_point.json` is read
+inside a `pcall` with the `util.json` module properly required, and empty or
+corrupt files are ignored — a bad spawn file can never abort `main.lua` at load
+time (the 0.7.8–0.7.9 "index a nil value (global 'json')" bug). `so.setspawn`
+encodes before opening the file, so a failed encode cannot leave an empty file
+behind. Covered by `test_spawn_file.lua`.
+
 The client's own save is irrelevant on this path: the host's snapshot brings
 the world and pooled progression, and the spawn teleport places the player.
 The startup `auto_join` config now also fires from the menu through the same

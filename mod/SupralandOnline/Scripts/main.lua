@@ -42,6 +42,7 @@ local Menu = require("ui.menu")
 local Overlay = require("ui.overlay")
 local NameEntry = require("ui.name_entry")
 local IPC = require("util.ipc")
+local json = require("util.json")
 
 -- IPC dir lives at the mod root (Mods/SupralandOnline/ipc), shared with bridge.
 local IPC_DIR = (DIR .. "/../ipc"):gsub("\\", "/")
@@ -207,14 +208,16 @@ end
 -- ---- join-at-start spawn point ----
 -- Load a spawn point saved by a previous `so.setspawn` (persists across sessions).
 local SPAWN_FILE = DIR .. "/spawn_point.json"
-do
+-- A missing / empty / corrupt spawn file must NEVER break mod startup (v0.7.10:
+-- an empty file left by a failed write used to abort main.lua at load time).
+pcall(function()
   local f = io.open(SPAWN_FILE, "r")
-  if f then
-    local txt = f:read("*a"); f:close()
-    local ok, p = pcall(json.decode, txt)
-    if ok and type(p) == "table" and tonumber(p.x) then config.spawn_point = p end
-  end
-end
+  if not f then return end
+  local txt = f:read("*a"); f:close()
+  if not txt or txt == "" then return end
+  local ok, p = pcall(json.decode, txt)
+  if ok and type(p) == "table" and tonumber(p.x) then config.spawn_point = p end
+end)
 
 -- Host: stand in the starting house and run `so.setspawn` to pin the exact spot
 -- where joining players appear. Saved to disk and used by every future host.
@@ -227,8 +230,13 @@ function controller.setspawn()
   if not ok or not pos then Log.warn("setspawn: no player position (are you in-game?)") return end
   config.spawn_point = pos
   if M.bridge then M.bridge:set_spawn_point(pos) end
-  local f = io.open(SPAWN_FILE, "w")
-  if f then f:write(json.encode(pos)); f:close() end
+  -- Persist atomically-ish: encode FIRST, then write — a failed encode must not
+  -- leave an empty spawn_point.json behind (that used to break the next load).
+  local ok2, txt = pcall(json.encode, pos)
+  if ok2 and txt then
+    local f = io.open(SPAWN_FILE, "w")
+    if f then f:write(txt); f:close() end
+  end
   Log.info(string.format("join spawn point set to (%.0f, %.0f, %.0f) — joining players will appear here",
     pos.x, pos.y, pos.z))
 end

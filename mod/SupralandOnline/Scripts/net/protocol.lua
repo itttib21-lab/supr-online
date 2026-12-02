@@ -17,7 +17,7 @@ local json = require("util.json")
 local Protocol = {}
 
 Protocol.VERSION = 3          -- bump on breaking wire changes (v3: host-time clock sync)
-Protocol.MOD_VERSION = "0.7.9" -- 0.7.9: join from the main menu (auto-open world map, then join + spawn at host start); 0.7.8: join-at-start spawn, so.setspawn
+Protocol.MOD_VERSION = "0.7.10" -- 0.7.10: fix startup crash on empty spawn_point.json (json module was not required in main.lua); 0.7.9: join from menu; 0.7.8: join-at-start spawn
 Protocol.MAX_FRAME = 8 * 1024 * 1024 -- 8 MiB hard cap (anti-corruption / abuse)
 
 -- Message types. Direction noted: C->H client to host, H->C host to client,

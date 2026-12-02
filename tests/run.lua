@@ -23,6 +23,7 @@ require("test_threading")
 require("test_actor_enum")
 require("test_perf")
 require("test_auto_join")
+require("test_spawn_file")
 
 print("== unit + loopback integration tests ==")
 local ok = H.run()
