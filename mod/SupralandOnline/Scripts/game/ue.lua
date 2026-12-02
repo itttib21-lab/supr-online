@@ -112,20 +112,41 @@ function UE.player_controller()
   return nil
 end
 
+-- The local pawn is looked up several times per pump tick (transform, vitals,
+-- progression, nametag billboards). Cache it briefly to avoid repeated
+-- FindFirstOf / GetPlayer searches; IsValid still guards against a stale pawn
+-- (respawn / level change forces a refresh).
+local pawn_cache, pawn_cache_t = nil, 0
+local function perf_now()
+  local ok, s = pcall(require, "socket")
+  if ok and s.gettime then return s.gettime() end
+  return os.clock()
+end
+
 function UE.player_pawn()
+  local t = perf_now()
+  if pawn_cache and (t - pawn_cache_t) < 0.5 and UE.is_valid(pawn_cache) then
+    return pawn_cache
+  end
+  local p
   local h = UE.helpers()
   if h and h.GetPlayer then
-    local ok, p = pcall(h.GetPlayer)
-    if ok and UE.is_valid(p) then return p end
+    local ok, r = pcall(h.GetPlayer)
+    if ok and UE.is_valid(r) then p = r end
   end
-  local pc = UE.player_controller()
-  if pc then
-    local ok, p = pcall(function() return pc:K2_GetPawn() end)
-    if ok and UE.is_valid(p) then return p end
-    local ok2, p2 = pcall(function() return pc.Pawn end)
-    if ok2 and UE.is_valid(p2) then return p2 end
+  if not p then
+    local pc = UE.player_controller()
+    if pc then
+      local ok, r = pcall(function() return pc:K2_GetPawn() end)
+      if ok and UE.is_valid(r) then p = r end
+      if not p then
+        local ok2, r2 = pcall(function() return pc.Pawn end)
+        if ok2 and UE.is_valid(r2) then p = r2 end
+      end
+    end
   end
-  return nil
+  pawn_cache, pawn_cache_t = p, t
+  return p
 end
 
 function UE.get_location(actor)

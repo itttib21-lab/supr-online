@@ -35,6 +35,9 @@ function BridgeAdapter:_open()
   -- own snapshot written rarely — the per-tick up_state stays small. This keeps
   -- the game-thread pump cheap (it runs on the game thread; see game/ue.lua).
   self.up_world = IPC.snapshot(self.dir .. "/up_world.json")
+  -- Dynamic poses live in their own snapshot, rewritten only when a sample pass
+  -- actually ran (dyn_sample_hz) — the per-tick up_state stays tiny.
+  self.up_dyn = IPC.snapshot(self.dir .. "/up_dyn.json")
   self.up_events = IPC.mailbox(self.dir .. "/up_events.jsonl")
   self.down_cmds = IPC.mailbox(self.dir .. "/down_cmds.jsonl")
   self.down_state = IPC.snapshot(self.dir .. "/down_state.json")
@@ -43,7 +46,7 @@ function BridgeAdapter:_open()
 end
 
 function BridgeAdapter:_reset_files()
-  for _, f in ipairs({ "up_state.json", "up_world.json", "up_events.jsonl", "up_events.jsonl.ack",
+  for _, f in ipairs({ "up_state.json", "up_world.json", "up_dyn.json", "up_events.jsonl", "up_events.jsonl.ack",
     "down_cmds.jsonl", "down_cmds.jsonl.ack", "down_state.json", "control.json" }) do
     remove(self.dir .. "/" .. f)
   end
@@ -67,6 +70,11 @@ function BridgeAdapter:start(role, ip, port)
   self.dyn_cursor = 0        -- round-robin cursor over dyn_list
   self.last_dyn_sample = 0
   self.last_compact = 0
+  self.dyn_dirty = false     -- host: pose cache changed since last up_dyn write
+  -- Client: applying remote dynamic puppets is budgeted too (a big host world
+  -- must not write thousands of transforms in one game-thread frame).
+  self.dyn_apply_budget = self.config.dyn_apply_budget or 48
+  self.dyn_apply_cursor = 0
   -- Step logs: if the game crashes on a native call, the LAST line printed
   -- pinpoint the failing step (see UE4SS.log).
   Log.info("session step 1/6: scanning world ...")
@@ -83,23 +91,27 @@ function BridgeAdapter:start(role, ip, port)
   local xf = self.sup:sample_local_transform()
   local vitals = self.sup:sample_local_vitals()
   Log.info("session step 5/6: writing IPC snapshots ...")
-  -- World scan goes to its own (rarely rewritten) snapshot; the bridge reads it
-  -- once when it starts hosting. Written BEFORE control.json so it is ready.
-  self.up_world:write({ world_scan = scan })
+  -- World scan + dynamic id list go to their own (rarely rewritten) snapshot;
+  -- the bridge reads them once when it starts hosting. Written BEFORE control.
+  self.up_world:write({ world_scan = scan, dyn_list = self.dyn_list })
+  -- Dynamic poses live in up_dyn (host swept them above); up_state stays tiny.
+  self.up_dyn:write(self.dyn_cache)
+  self.dyn_dirty = false
   self.up_state:write({
     transform = xf,
     progression_seed = self.prog_seed,
     vitals = vitals,
-    dyn_list = self.dyn_list,
-    dynamics = self.dyn_cache,   -- host: poses swept above; join: empty
     ready = true,
   })
   -- Host: seed the bridge's authoritative world via explicit intents so it is
-  -- complete regardless of snapshot/enumerate timing.
-  if role == "host" then
-    for _, e in ipairs(scan) do
-      self.up_events:append({ intent = { kind = "set_entity", id = e.id, type = e.type, props = e.props } })
+  -- complete regardless of snapshot/enumerate timing. One batched append (one
+  -- file open) instead of one open per entity.
+  if role == "host" and #scan > 0 then
+    local batch = {}
+    for i, e in ipairs(scan) do
+      batch[i] = { intent = { kind = "set_entity", id = e.id, type = e.type, props = e.props } }
     end
+    self.up_events:append_batch(batch)
   end
   Log.info("session step 6/6: signaling bridge ...")
   self.control:write({
@@ -165,6 +177,9 @@ function BridgeAdapter:pump()
       self.dyn_list = self.sup:enumerate_dynamics()
       self:_sweep_dynamics()
       self.last_dyn_sample = now
+      self.dyn_dirty = true
+      -- id list changed: refresh the rarely-written world snapshot.
+      self.up_world:write({ world_scan = self.last_scan, dyn_list = self.dyn_list })
     end
     -- Refresh a bounded subset per pass (round-robin). A large dynamic set can
     -- never read thousands of transforms in one frame; unsampled ids keep their
@@ -181,14 +196,21 @@ function BridgeAdapter:pump()
         local s = self.sup:sample_dynamic(d.id)
         if s then self.dyn_cache[d.id] = { pos = s.pos, rot = s.rot, vel = s.vel, type = d.type } end
       end
+      self.dyn_dirty = true
     end
-    up.dyn_list = self.dyn_list
-    up.dynamics = self.dyn_cache
+    -- Poses go to up_dyn, rewritten only when a sample pass actually ran. The
+    -- snapshot itself also skips the disk write if the content is unchanged.
+    if self.dyn_dirty then
+      self.up_dyn:write(self.dyn_cache)
+      self.dyn_dirty = false
+    end
   end
   self.up_state:write(up)
   local intents = self.sup:poll_intents()
-  for _, intent in ipairs(intents) do
-    self.up_events:append({ intent = intent })
+  if #intents > 0 then
+    local batch = {}
+    for i, intent in ipairs(intents) do batch[i] = { intent = intent } end
+    self.up_events:append_batch(batch)
   end
   -- Compact the intent mailbox on a timer, NOT every tick: compact re-reads and
   -- re-parses the whole file, which is costly right after host start seeds many
@@ -239,9 +261,21 @@ function BridgeAdapter:pump()
       end
     end
     -- Client: puppet host-simulated dynamic entities (role is "join" in-game).
+    -- Budgeted round-robin: a big host world never writes thousands of puppet
+    -- transforms in one game-thread frame; every id is refreshed within a few
+    -- ticks. Idle puppets are additionally skipped by the adapter (pose cache).
     if self.role ~= "host" and st.dynamics then
-      for id, d in pairs(st.dynamics) do
-        self.sup:apply_dynamic(id, d, d.type)
+      local ids = {}
+      for id in pairs(st.dynamics) do ids[#ids + 1] = id end
+      local n = #ids
+      if n > 0 then
+        local budget = math.min(self.dyn_apply_budget, n)
+        for _ = 1, budget do
+          self.dyn_apply_cursor = (self.dyn_apply_cursor % n) + 1
+          local id = ids[self.dyn_apply_cursor]
+          local d = st.dynamics[id]
+          self.sup:apply_dynamic(id, d, d.type)
+        end
       end
     end
     -- Remote player vitals (health bars / nameplates).

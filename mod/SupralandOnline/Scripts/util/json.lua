@@ -67,30 +67,33 @@ local function encode_table(val, stack)
 
   if rawget(val, 1) ~= nil or next(val) == nil then
     -- Treat as array -- check keys are valid and it is not sparse
-    local n = 0
+    local n = #val
+    local count = 0
     for k in pairs(val) do
       if type(k) ~= "number" then
         error("invalid table: mixed or invalid key types")
       end
-      n = n + 1
+      count = count + 1
     end
-    if n ~= #val then
+    if count ~= n then
       error("invalid table: sparse array")
     end
-    -- Encode
-    for i, v in ipairs(val) do
-      table.insert(res, encode(v, stack))
+    -- Encode (direct index assignment avoids table.insert call overhead)
+    for i = 1, n do
+      res[i] = encode(val[i], stack)
     end
     stack[val] = nil
     return "[" .. table.concat(res, ",") .. "]"
 
   else
     -- Treat as an object
+    local i = 0
     for k, v in pairs(val) do
       if type(k) ~= "string" then
         error("invalid table: mixed or invalid key types")
       end
-      table.insert(res, encode(k, stack) .. ":" .. encode(v, stack))
+      i = i + 1
+      res[i] = encode(k, stack) .. ":" .. encode(v, stack)
     end
     stack[val] = nil
     return "{" .. table.concat(res, ",") .. "}"
@@ -104,6 +107,11 @@ end
 
 
 local function encode_number(val)
+  -- Fast path for integers (seq numbers, counters, timestamps): tostring is
+  -- much cheaper than string.format and yields the same digits. Lua 5.3+.
+  if math.type and math.type(val) == "integer" then
+    return tostring(val)
+  end
   -- Check for NaN, -inf and inf
   if val ~= val or val <= -math.huge or val >= math.huge then
     error("unexpected number value '" .. tostring(val) .. "'")

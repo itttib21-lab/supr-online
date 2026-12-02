@@ -17,7 +17,7 @@ local json = require("util.json")
 local Protocol = {}
 
 Protocol.VERSION = 3          -- bump on breaking wire changes (v3: host-time clock sync)
-Protocol.MOD_VERSION = "0.7.4" -- 0.7.4: perf — rate-limited/budgeted world+dynamic polling, cached category match, compact timer; 0.7.3: FindAllOf enum
+Protocol.MOD_VERSION = "0.7.5" -- 0.7.5: perf — split up_dyn, incremental mailbox, idle-write skip, bridge per-tick cache, 20Hz pump; 0.7.4: budgeted polling
 Protocol.MAX_FRAME = 8 * 1024 * 1024 -- 8 MiB hard cap (anti-corruption / abuse)
 
 -- Message types. Direction noted: C->H client to host, H->C host to client,

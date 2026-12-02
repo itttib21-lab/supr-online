@@ -2,6 +2,7 @@
 -- Sets package.path so both the mod scripts and tests resolve.
 local root = (arg and arg[0] and arg[0]:match("^(.*)tests/run%.lua$")) or ""
 package.path = root .. "mod/SupralandOnline/Scripts/?.lua;" ..
+               root .. "bridge/?.lua;" ..
                root .. "tests/?.lua;" .. package.path
 
 local H = require("harness")

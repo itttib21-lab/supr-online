@@ -50,7 +50,13 @@ function IPC.snapshot(path)
 end
 
 function Snapshot:write(obj)
-  return write_atomic(self.path, json.encode(obj))
+  local content = json.encode(obj)
+  -- Idle fast path: skip the disk write when the encoded content is identical
+  -- to the last write (e.g. an idle player's state). Saves file churn on the
+  -- game thread; readers keep seeing the same (latest) content.
+  if content == self._last then return true end
+  self._last = content
+  return write_atomic(self.path, content)
 end
 
 function Snapshot:read()
@@ -68,7 +74,8 @@ local Mailbox = {}
 Mailbox.__index = Mailbox
 
 function IPC.mailbox(path)
-  return setmetatable({ path = path, ack_path = path .. ".ack", seq = 0, last_read = 0 }, Mailbox)
+  return setmetatable({ path = path, ack_path = path .. ".ack", seq = 0, last_read = 0,
+    _offset = 0, _last_acked = nil }, Mailbox)
 end
 
 -- Writer: append one message, returns its seq.
@@ -82,13 +89,43 @@ function Mailbox:append(obj)
   return self.seq
 end
 
+-- Batch append: one open/write/close for many messages (host start seeds the
+-- whole world at once; per-message opens caused a long game-thread stall).
+function Mailbox:append_batch(objs)
+  if not objs or #objs == 0 then return end
+  local parts = {}
+  for i, obj in ipairs(objs) do
+    self.seq = self.seq + 1
+    obj.seq = self.seq
+    parts[i] = json.encode(obj)
+  end
+  local f = io.open(self.path, "a")
+  if not f then return end
+  f:write(table.concat(parts, "\n"), "\n")
+  f:close()
+end
+
 -- Reader: return messages with seq > last_read, in order. Updates last_read.
+-- Incremental: only the bytes appended since the previous read are parsed, so
+-- an idle mailbox costs one seek and a mailbox with history never re-parses it.
+-- A shrunk file means the writer compacted — restart from the beginning. A
+-- same-size file means no new appends (compaction only removes lines, so it can
+-- never produce a same-size file with different content).
 function Mailbox:read_new()
-  local s = read_all(self.path)
-  if not s or s == "" then return {} end
+  local f = io.open(self.path, "r")
+  if not f then return {} end
+  local size = f:seek("end") or 0
+  if size < self._offset then self._offset = 0 end   -- compacted / recreated
+  if size == self._offset then f:close(); return {} end
+  f:seek("set", self._offset)
+  local chunk = f:read("*a") or ""
+  f:close()
+  local last_nl = chunk:match(".*()\n")
+  local complete = last_nl and chunk:sub(1, last_nl) or ""
+  self._offset = self._offset + #complete   -- leave a partial trailing line for next time
   local out = {}
   local max_seq = self.last_read
-  for line in s:gmatch("[^\n]+") do
+  for line in complete:gmatch("[^\n]+") do
     local ok, obj = pcall(json.decode, line)
     if ok and type(obj) == "table" and type(obj.seq) == "number" then
       if obj.seq > self.last_read then
@@ -96,14 +133,17 @@ function Mailbox:read_new()
         if obj.seq > max_seq then max_seq = obj.seq end
       end
     end
-    -- unparseable trailing line (partial write) is ignored
+    -- unparseable line (corrupt / partial) is ignored
   end
   self.last_read = max_seq
   return out
 end
 
 -- Reader: publish how far we've consumed, so the writer can compact safely.
+-- Only writes when the ack actually advanced (was a file write every tick).
 function Mailbox:ack()
+  if self.last_read == self._last_acked then return end
+  self._last_acked = self.last_read
   write_atomic(self.ack_path, tostring(self.last_read))
 end
 

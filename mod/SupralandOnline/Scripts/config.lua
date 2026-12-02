@@ -43,10 +43,13 @@ return {
   -- Performance (v0.7.4): keep the game-thread pump cheap so hosting does not
   -- tank FPS. The local player's transform/vitals still push every tick; the
   -- expensive world work below is rate-limited and budgeted.
+  pump_interval_ms = 50,    -- main pump period (20 Hz). Lower = smoother remote
+                            -- motion but more game-thread work; 50 is a good default.
   world_poll_hz = 4,        -- discrete world change-detection rate (doors/chests/coins)
   world_poll_budget = 120,  -- max tracked actors checked per world-poll pass (round-robin)
   dyn_sample_hz = 12,       -- host dynamic-entity (enemy/physics) transform sample rate
   dyn_sample_budget = 48,   -- max dynamics sampled per pass (round-robin over the rest)
+  dyn_apply_budget = 48,    -- client: max remote dynamic puppets applied per pass
   dyn_scan_interval = 20.0, -- seconds between dynamic re-enumeration (full actor walk)
   compact_interval = 2.0,   -- seconds between intent-mailbox compactions (not every tick)
 

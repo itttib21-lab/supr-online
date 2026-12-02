@@ -222,6 +222,34 @@ meshes), inflating the synced set. v0.7.4 bounds every per-tick cost:
 
 All knobs live in `config.lua` and can be tuned live with `so.set`.
 
+**Further FPS: cutting file I/O, JSON and idle writes (v0.7.5).** With the actor
+work bounded, the remaining per-tick game-thread cost was the file mailbox itself
+and redundant UE4 writes. v0.7.5 removes most of it:
+
+- **Split snapshots.** Dynamic poses moved out of the per-tick `up_state.json`
+  into `up_dyn.json`, rewritten only when a sample pass actually ran
+  (`dyn_sample_hz`); the dynamic id list lives in `up_world.json`. `up_state`
+  now carries just transform / vitals / progression seed, so the 20 Hz write is
+  tiny.
+- **Skip-identical writes.** `Snapshot:write` compares the encoded JSON to the
+  last write and skips the disk write when unchanged (an idle player's state
+  costs no file I/O).
+- **Incremental mailbox.** `Mailbox:read_new` parses only the bytes appended
+  since the previous read (one seek when idle); a shrunk file means the writer
+  compacted, so it restarts without re-delivering acked messages. `ack` writes
+  only when it advanced, and `append_batch` seeds the whole world in one open.
+- **Idle-write suppression.** `apply_dynamic` / `update_avatar` skip the
+  game-thread action entirely when the pose has not moved (a resting enemy or a
+  standing-still remote player needs no `SetActorLocation`/`Rotation`).
+- **Client apply budget.** Applying remote dynamic puppets is round-robin
+  budgeted (`dyn_apply_budget`), mirroring the host sample budget.
+- **Bridge per-tick cache.** `FileIpcAdapter` reads each snapshot at most once
+  per bridge tick (`begin_tick`, called by `Replication:update`) instead of
+  re-reading + re-parsing `up_state` for every dynamic sample.
+- **Cheaper JSON + cadence.** Integer encoding takes a `tostring` fast path, and
+  the pump runs at 20 Hz (`pump_interval_ms`, was 30 Hz) — the bridge interpolates
+  remote motion, so it stays smooth. The local pawn lookup is cached briefly.
+
 ## In-game interface (`ui/`)
 
 The visible interface is split into a **pure view-model** and a **renderer**:

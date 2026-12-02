@@ -23,10 +23,15 @@ function FileIpcAdapter:ctor(dir)
   self.dir = dir
   self.up_state = IPC.snapshot(dir .. "/up_state.json")
   self.up_world = IPC.snapshot(dir .. "/up_world.json")
+  self.up_dyn = IPC.snapshot(dir .. "/up_dyn.json")
   self.up_events = IPC.mailbox(dir .. "/up_events.jsonl")
   self.down_cmds = IPC.mailbox(dir .. "/down_cmds.jsonl")
   self.down_state = IPC.snapshot(dir .. "/down_state.json")
   self.control = IPC.snapshot(dir .. "/control.json")
+  -- Per-tick snapshot cache: the engine reads up_state once per sample call
+  -- (transform + vitals + every dynamic). Without this, one bridge tick re-read
+  -- and re-parsed the same file N+3 times. Replication:update() calls begin_tick.
+  self._tick_cache = {}
   self.avatar_names = {}
   self.avatar_xforms = {}
   self.avatar_vitals = {}
@@ -40,21 +45,37 @@ function FileIpcAdapter:local_player_id() return self.pid end
 function FileIpcAdapter:local_player_name() return self.pname end
 function FileIpcAdapter:now() return now_seconds() end
 
+-- Called by Replication:update() once per bridge tick. Clears the per-tick
+-- snapshot cache so each file is read + parsed at most once per tick.
+function FileIpcAdapter:begin_tick()
+  self._tick_cache = {}
+end
+
+-- Read a snapshot at most once per tick (memoized by path).
+function FileIpcAdapter:_snap(snap)
+  local c = self._tick_cache
+  local hit = c[snap.path]
+  if hit ~= nil then return hit or nil end
+  local v = snap:read()
+  c[snap.path] = v or false
+  return v
+end
+
 function FileIpcAdapter:sample_local_transform()
-  local s = self.up_state:read()
+  local s = self:_snap(self.up_state)
   if s and s.transform then return s.transform end
   return { pos = { x = 0, y = 0, z = 0 }, rot = { pitch = 0, yaw = 0, roll = 0 }, vel = { x = 0, y = 0, z = 0 } }
 end
 
 function FileIpcAdapter:enumerate_world()
   -- The world scan lives in its own snapshot (written on scan, not per tick).
-  local s = self.up_world:read()
+  local s = self:_snap(self.up_world)
   if s and s.world_scan then return s.world_scan end
   return {}
 end
 
 function FileIpcAdapter:read_progression()
-  local s = self.up_state:read()
+  local s = self:_snap(self.up_state)
   if s and s.progression_seed then return s.progression_seed end
   return {}
 end
@@ -97,14 +118,16 @@ function FileIpcAdapter:notify(text)
 end
 
 -- Dynamic entities: host reads poses the mod sampled; client puppets go back down.
+-- The id list lives in up_world (rewritten on re-enumeration); the poses live in
+-- up_dyn (rewritten only when a sample pass ran). Both are cached per tick.
 function FileIpcAdapter:enumerate_dynamics()
-  local s = self.up_state:read()
+  local s = self:_snap(self.up_world)
   if s and s.dyn_list then return s.dyn_list end
   return {}
 end
 function FileIpcAdapter:sample_dynamic(id)
-  local s = self.up_state:read()
-  if s and s.dynamics and s.dynamics[id] then return s.dynamics[id] end
+  local s = self:_snap(self.up_dyn)
+  if s and s[id] then return s[id] end
   return nil
 end
 function FileIpcAdapter:apply_dynamic(id, xf, etype)
@@ -117,7 +140,7 @@ end
 
 -- Vitals: local player health up; remote avatar health down.
 function FileIpcAdapter:sample_local_vitals()
-  local s = self.up_state:read()
+  local s = self:_snap(self.up_state)
   if s and s.vitals then return s.vitals end
   return nil
 end

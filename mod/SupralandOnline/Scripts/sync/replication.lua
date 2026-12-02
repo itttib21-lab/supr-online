@@ -161,6 +161,9 @@ end
 -- ---------------------------------------------------------------------------
 
 function Replication:update()
+  -- Let file-backed adapters reset their per-tick snapshot cache (no-op for
+  -- adapters that read live state, e.g. the mock).
+  if self.adapter.begin_tick then self.adapter:begin_tick() end
   local now = self.adapter:now()
 
   -- Offline client: try to reconnect on schedule.

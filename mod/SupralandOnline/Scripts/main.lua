@@ -253,7 +253,10 @@ end
 -- `pending` prevents queuing a new tick before the previous one finished.
 if _G.LoopAsync then
   local pending = false
-  LoopAsync(33, function()
+  -- Pump period (ms). 50 ms = 20 Hz: the bridge interpolates remote motion, so
+  -- 20 Hz sampling is smooth while cutting per-tick game-thread work by a third
+  -- vs 30 Hz. Tune with config.pump_interval_ms (lower = smoother, more CPU).
+  LoopAsync(config.pump_interval_ms or 50, function()
     if _G.__SupralandOnlineToken ~= TOKEN then return true end
     if pending then return false end
     pending = true

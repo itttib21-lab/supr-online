@@ -33,6 +33,30 @@ local function props_equal(a, b)
   return true
 end
 
+-- True when two poses are close enough that re-writing them to UE4 is wasted
+-- work (idle puppets / avatars). Saves SetActorLocation/Rotation calls — and the
+-- nametag follow — on the game thread when nothing actually moved.
+local function pose_close(a, b)
+  if not a or not b then return false end
+  local pa, pb = a.pos, b.pos
+  if pa and pb then
+    if math.abs((pa.x or 0) - (pb.x or 0)) > 0.05 then return false end
+    if math.abs((pa.y or 0) - (pb.y or 0)) > 0.05 then return false end
+    if math.abs((pa.z or 0) - (pb.z or 0)) > 0.05 then return false end
+  elseif pa or pb then
+    return false
+  end
+  local ra, rb = a.rot, b.rot
+  if ra and rb then
+    if math.abs((ra.yaw or 0) - (rb.yaw or 0)) > 0.1 then return false end
+    if math.abs((ra.pitch or 0) - (rb.pitch or 0)) > 0.1 then return false end
+    if math.abs((ra.roll or 0) - (rb.roll or 0)) > 0.1 then return false end
+  elseif ra or rb then
+    return false
+  end
+  return true
+end
+
 function SupralandAdapter:ctor(opts)
   opts = opts or {}
   self.config = opts.config or {}
@@ -47,6 +71,8 @@ function SupralandAdapter:ctor(opts)
   self._nametag_class = nil
   self.dyn_index = {}        -- id -> { actor, cat }  (dynamic entities)
   self.dyn_puppeted = {}     -- id -> true  (client: already neutered for puppeting)
+  self.dyn_applied = {}      -- id -> last puppet pose written (idle-write suppression)
+  self.avatar_last = {}      -- id -> last avatar pose written (idle-write suppression)
   self.intent_queue = {}
   self.last_scan = 0
   self.rescan_interval = self.config.rescan_interval or 20.0
@@ -176,7 +202,9 @@ function SupralandAdapter:spawn_avatar(id, name)
 end
 
 function SupralandAdapter:update_avatar(id, xf)
-  -- Called from the async pump; marshal all UE touches to the game thread.
+  -- Idle fast path: a standing-still remote player needs no SetActorLocation /
+  -- Rotation / nametag-follow writes. Skip the whole game-thread action.
+  if pose_close(xf, self.avatar_last[id]) then return end
   UE.post(function()
     local proxy = self.avatar_actors[id]
     if not UE.is_valid(proxy) then return end
@@ -185,6 +213,7 @@ function SupralandAdapter:update_avatar(id, xf)
       self:_update_nametag(id, xf.pos)
     end
     if xf.rot then UE.set_rotation(proxy, xf.rot) end
+    self.avatar_last[id] = { pos = xf.pos, rot = xf.rot }
   end)
 end
 
@@ -199,6 +228,7 @@ function SupralandAdapter:despawn_avatar(id)
   end
   self.avatar_actors[id] = nil
   self.avatar_nametags[id] = nil
+  self.avatar_last[id] = nil
 end
 
 -- ---- world enumeration / reading ----
@@ -263,7 +293,9 @@ function SupralandAdapter:enumerate_dynamics()
     end
     -- Drop stale entries.
     for id in pairs(self.dyn_index) do
-      if not seen[id] then self.dyn_index[id] = nil; self.dyn_puppeted[id] = nil end
+      if not seen[id] then
+        self.dyn_index[id] = nil; self.dyn_puppeted[id] = nil; self.dyn_applied[id] = nil
+      end
     end
   end)
   return out
@@ -288,6 +320,9 @@ end
 -- Client: position a dynamic puppet. On first apply, neuter local simulation
 -- (AI / physics) so the network transform drives it instead of fighting it.
 function SupralandAdapter:apply_dynamic(id, xf, _etype)
+  -- Idle fast path: skip the game-thread action entirely when the pose has not
+  -- changed since the last write (a resting enemy / physics block).
+  if self.dyn_puppeted[id] and pose_close(xf, self.dyn_applied[id]) then return end
   UE.post(function()
     local info = self.dyn_index[id]
     if not info or not UE.is_valid(info.actor) then
@@ -308,12 +343,14 @@ function SupralandAdapter:apply_dynamic(id, xf, _etype)
     end
     if xf.pos then UE.set_location(actor, xf.pos) end
     if xf.rot then UE.set_rotation(actor, xf.rot) end
+    self.dyn_applied[id] = { pos = xf.pos, rot = xf.rot }
   end)
 end
 
 function SupralandAdapter:remove_dynamic(id)
   -- Stop puppeting; discrete death/removal is handled by the world channel.
   self.dyn_puppeted[id] = nil
+  self.dyn_applied[id] = nil
 end
 
 -- ---- player vitals ----
@@ -542,24 +579,25 @@ function SupralandAdapter:poll_intents()
           end
         end
       end
-    end
-
-    -- Detect progression changes on the local player.
-    local pawn = UE.player_pawn()
-    if pawn then
-      for _, f in ipairs(self.bindings.progress_fields) do
-        if f.prop then
-          local v = plain(UE.read_prop(pawn, f.prop))
-          if v ~= nil and v ~= self.progress_last[f.key] then
-            local prev = self.progress_last[f.key]
-            self.progress_last[f.key] = v
-            if f.kind == "flag" and v == true then
-              q[#q + 1] = { kind = "progress", op = "flag", key = f.key }
-            elseif f.kind == "count" and type(v) == "number" then
-              local delta = v - (type(prev) == "number" and prev or 0)
-              if delta ~= 0 then q[#q + 1] = { kind = "progress", op = "count", key = f.key, delta = delta } end
-            elseif f.kind == "lww" then
-              q[#q + 1] = { kind = "progress", op = "lww", key = f.key, value = v, ts = os.time() }
+      -- Detect progression changes on the local player. Same rate gate as the
+      -- world poll: a few Hz is plenty for coins/story flags, and it avoids
+      -- reading the pawn's properties on every single pump tick.
+      local pawn = UE.player_pawn()
+      if pawn then
+        for _, f in ipairs(self.bindings.progress_fields) do
+          if f.prop then
+            local v = plain(UE.read_prop(pawn, f.prop))
+            if v ~= nil and v ~= self.progress_last[f.key] then
+              local prev = self.progress_last[f.key]
+              self.progress_last[f.key] = v
+              if f.kind == "flag" and v == true then
+                q[#q + 1] = { kind = "progress", op = "flag", key = f.key }
+              elseif f.kind == "count" and type(v) == "number" then
+                local delta = v - (type(prev) == "number" and prev or 0)
+                if delta ~= 0 then q[#q + 1] = { kind = "progress", op = "count", key = f.key, delta = delta } end
+              elseif f.kind == "lww" then
+                q[#q + 1] = { kind = "progress", op = "lww", key = f.key, value = v, ts = os.time() }
+              end
             end
           end
         end

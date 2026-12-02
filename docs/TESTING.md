@@ -7,9 +7,9 @@ LuaSocket toolchain is built into `.toolchain/` (git-ignored).
 
 ```bash
 make toolchain     # build Lua 5.4 + LuaSocket (Linux/macOS; needs gcc, make, curl)
-make test          # unit + loopback integration  (85 tests)
+make test          # unit + loopback integration  (95 tests)
 make test-tcp      # real TCP + companion bridge   (4 tests)
-make test-all      # everything                    (89 tests)
+make test-all      # everything                    (99 tests)
 make sim           # scripted 5-player co-op demo over real TCP
 ```
 
@@ -79,11 +79,16 @@ Or run directly:
   crash-prone `GetAllActorsOfClass` + `TArray` path; `read_progression` keeps only
   plain boolean/number/string values so UE4SS bitfield/struct userdata never
   reaches the JSON encoder.
-- `test_perf.lua` — game-thread performance guards (v0.7.4, the "zero FPS while
-  hosting" fix): the broad false-positive patterns no longer match
+- `test_perf.lua` — game-thread performance guards (v0.7.4–0.7.5, the "zero FPS
+  while hosting" fixes): the broad false-positive patterns no longer match
   (`SpotLight`/`TriggerVolume`/static platform), `match_category` is memoized,
   `poll_intents` rate-limits + budgets the tracked-actor walk (round-robin), and
   host dynamics sampling is budgeted per pass with a persistent pose cache.
+  v0.7.5 adds: incremental mailbox `read_new` (survives compaction + partial
+  lines), skip-identical `Snapshot:write`, advance-only `ack`, `append_batch`,
+  budgeted client dynamic apply, idle-pose write suppression for dynamics and
+  avatars, the bridge's once-per-tick snapshot cache, and the integer JSON fast
+  path.
 
 ### `tests/run_tcp.lua` (real sockets + files)
 - `test_tcp.lua` — host + 3 clients + late joiner over **real TCP loopback**;
