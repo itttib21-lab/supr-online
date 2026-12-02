@@ -170,6 +170,45 @@ function controller.set_config(key, value)
   Log.info("config." .. key .. " = " .. tostring(value))
 end
 
+-- ---- join-at-start spawn point ----
+-- Load a spawn point saved by a previous `so.setspawn` (persists across sessions).
+local SPAWN_FILE = DIR .. "/spawn_point.json"
+do
+  local f = io.open(SPAWN_FILE, "r")
+  if f then
+    local txt = f:read("*a"); f:close()
+    local ok, p = pcall(json.decode, txt)
+    if ok and type(p) == "table" and tonumber(p.x) then config.spawn_point = p end
+  end
+end
+
+-- Host: stand in the starting house and run `so.setspawn` to pin the exact spot
+-- where joining players appear. Saved to disk and used by every future host.
+function controller.setspawn()
+  local ok, pos = UE.on_game_thread(function()
+    local pawn = UE.player_pawn()
+    if not pawn then return nil end
+    return UE.get_location(pawn)
+  end)
+  if not ok or not pos then Log.warn("setspawn: no player position (are you in-game?)") return end
+  config.spawn_point = pos
+  if M.bridge then M.bridge:set_spawn_point(pos) end
+  local f = io.open(SPAWN_FILE, "w")
+  if f then f:write(json.encode(pos)); f:close() end
+  Log.info(string.format("join spawn point set to (%.0f, %.0f, %.0f) — joining players will appear here",
+    pos.x, pos.y, pos.z))
+end
+
+-- Teleport yourself to the current join spawn point (host's start / setspawn).
+function controller.spawn()
+  local st = M.bridge and M.bridge.status or nil
+  local pos = (st and st.spawn_point) or config.spawn_point or (M.bridge and M.bridge.spawn_point)
+  if not pos then Log.warn("no spawn point set (host: stand in the starting house and run so.setspawn)") return end
+  local ok, done = UE.on_game_thread(function() return UE.teleport_local(pos) end)
+  if ok and done then Log.info("teleported to the join spawn point")
+  else Log.warn("teleport failed (are you in-game?)") end
+end
+
 -- ---- visible in-game interface (UMG panel, toggled with F6 / so.menu) ----
 local overlay = nil
 if not config.ui or config.ui.enabled ~= false then

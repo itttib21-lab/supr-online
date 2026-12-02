@@ -139,6 +139,33 @@ H.test("fullsync: on-demand resync heals client drift", function()
   H.eq(world_view(c1.ad.applied), world_view(host.r.world.entities), "drift healed by keyframe")
 end)
 
+H.test("fullsync: host spawn point rides snapshots to clients", function()
+  local bus = Loopback.net()
+  local host = make_peer(bus, "host", "host", "Host", {})
+  host.ad:set_spawn_point({ x = 123, y = 456, z = 789 })
+  host.t:listen("*", 7777); host.r:host()
+  local c1 = make_peer(bus, "client", "c1", "Alice")
+  c1.r:join("host", 7777)
+  local peers = { host, c1 }
+  pump(peers, 20)
+  H.eq(c1.ad:get_spawn_point(), { x = 123, y = 456, z = 789 }, "client received the host spawn point")
+  -- Host moves the pinned point (so.setspawn); the next keyframe carries it.
+  host.ad:set_spawn_point({ x = -50, y = 10, z = 900 })
+  host.r:_send_keyframe_all(host.ad:now())
+  pump(peers, 6)
+  H.eq(c1.ad:get_spawn_point(), { x = -50, y = 10, z = 900 }, "updated spawn point propagated")
+end)
+
+H.test("fullsync: no spawn point -> client keeps nil (no teleport source)", function()
+  local bus = Loopback.net()
+  local host = make_peer(bus, "host", "host", "Host", {})
+  host.t:listen("*", 7777); host.r:host()
+  local c1 = make_peer(bus, "client", "c1", "Alice")
+  c1.r:join("host", 7777)
+  pump({ host, c1 }, 20)
+  H.eq(c1.ad:get_spawn_point(), nil, "no spawn point invented when the host has none")
+end)
+
 H.test("fullsync: periodic keyframe snapshots are sent", function()
   local bus = Loopback.net()
   local host = make_peer(bus, "host", "host", "Host", {

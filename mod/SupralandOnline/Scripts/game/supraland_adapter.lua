@@ -118,6 +118,20 @@ function SupralandAdapter:sample_local_transform()
   return (ok and xf) or zero
 end
 
+-- ---- join-at-start spawn ----
+-- The host's spawn point is captured by BridgeAdapter:start (config.spawn_point
+-- or the host's position at host time) and broadcast to clients. Here we only
+-- implement the client-side teleport of the local pawn (game thread only).
+function SupralandAdapter:get_spawn_point()
+  return self.config.spawn_point
+end
+
+function SupralandAdapter:teleport_local(pos)
+  if not pos then return false end
+  local ok, done = UE.on_game_thread(function() return UE.teleport_local(pos) end)
+  return ok and done or false
+end
+
 -- ---- remote avatars (visual clones of the player character) ----
 function SupralandAdapter:_pawn_class()
   if self._pawn_class and UE.is_valid(self._pawn_class) then return self._pawn_class end

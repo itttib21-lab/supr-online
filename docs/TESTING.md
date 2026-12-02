@@ -7,9 +7,9 @@ LuaSocket toolchain is built into `.toolchain/` (git-ignored).
 
 ```bash
 make toolchain     # build Lua 5.4 + LuaSocket (Linux/macOS; needs gcc, make, curl)
-make test          # unit + loopback integration  (98 tests)
-make test-tcp      # real TCP + companion bridge   (4 tests)
-make test-all      # everything                    (102 tests)
+make test          # unit + loopback integration  (100 tests)
+make test-tcp      # real TCP + companion bridge   (5 tests)
+make test-all      # everything                    (105 tests)
 make sim           # scripted 5-player co-op demo over real TCP
 ```
 
@@ -92,7 +92,11 @@ Or run directly:
   world + dynamics, `enumerate_dynamics` then needs no full walk) and the
   throttled client index rescan. v0.7.7 adds: cached actor classification across
   walks and the guarantee that client `_find_actor` never does a synchronous full
-  walk (it kicks the incremental walk instead).
+  walk (it kicks the incremental walk instead). v0.7.8 adds: the join-at-start
+  spawn point rides snapshots host -> client (`test_fullsync`), and the
+  end-to-end bridge test teleports a joining client exactly once, honours
+  `join_teleport=false`, never moves the host, and relays a mid-session
+  `so.setspawn` update without re-teleporting (`test_bridge`).
 
 ### `tests/run_tcp.lua` (real sockets + files)
 - `test_tcp.lua` — host + 3 clients + late joiner over **real TCP loopback**;
@@ -101,7 +105,9 @@ Or run directly:
 - `test_bridge.lua` — the **full companion-bridge chain**: mod-side
   `BridgeAdapter` (mock UE4) ↔ **real file mailbox** ↔ bridge engine ↔ **real TCP**
   ↔ peer bridge. Asserts convergence both directions (host→client and
-  client→host), coin pooling, and removals.
+  client→host), coin pooling, removals, and the **join-at-start teleport**
+  (joiner lands on the host's spawn point exactly once; `join_teleport=false`
+  opts out; a mid-session `so.setspawn` propagates without re-teleporting).
 
 ## Test architecture
 

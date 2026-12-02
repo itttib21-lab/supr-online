@@ -87,6 +87,16 @@ function MockAdapter:remove_dynamic(id)
   self.dynamics_removed[id] = true
 end
 
+-- Join-at-start spawn.
+function MockAdapter:get_spawn_point() return self._spawn_point end
+function MockAdapter:set_spawn_point(p) self._spawn_point = p end
+function MockAdapter:teleport_local(pos)
+  if not pos then return false end
+  self.teleported = pos
+  self.transform = { pos = pos, rot = self.transform.rot, vel = { x = 0, y = 0, z = 0 } }
+  return true
+end
+
 -- Vitals.
 function MockAdapter:sample_local_vitals() return self.vitals end
 function MockAdapter:set_vitals(v) self.vitals = v end

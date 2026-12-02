@@ -428,6 +428,15 @@ static DWORD WINAPI install_thread(LPVOID param) {
     char mod_dir[SN_MAXPATH]; sn_join(mod_dir, sizeof(mod_dir), mods_dir, MOD_NAME);
     logf("Папка модов: %s", mods_dir);
 
+    /* Keep the user's pinned join-spawn point (so.setspawn) across a clean
+     * reinstall: it lives in Scripts/spawn_point.json and is not in the payload,
+     * so remove_tree would otherwise wipe it. Read it into memory, restore after. */
+    char *saved_spawn = NULL;
+    {
+        char sp[SN_MAXPATH]; sn_join(sp, sizeof(sp), mod_dir, "Scripts/spawn_point.json");
+        saved_spawn = sn_read_text(sp);
+    }
+
     /* Detect an existing install and auto-remove an old version before laying
      * down the new one, so no stale files from previous releases survive. */
     char old_ver[64];
@@ -438,6 +447,7 @@ static DWORD WINAPI install_thread(LPVOID param) {
         remove_tree(mod_dir);
         if (sn_mod_installed(mod_dir)) {
             logf("Не удалось удалить старую копию мода. Закройте игру и мост, затем повторите.");
+            if (saved_spawn) free(saved_spawn);
             PostMessageW(g_hwnd, WM_APP_DONE, 0, 0); free(exe_path); return 1;
         }
         logf("Старая версия удалена.");
@@ -448,7 +458,13 @@ static DWORD WINAPI install_thread(LPVOID param) {
     }
 
     if (!extract_self_payload(mod_dir, exe_path)) {
+        if (saved_spawn) free(saved_spawn);
         PostMessageW(g_hwnd, WM_APP_DONE, 0, 0); free(exe_path); return 1;
+    }
+    if (saved_spawn) {
+        char sp[SN_MAXPATH]; sn_join(sp, sizeof(sp), mod_dir, "Scripts/spawn_point.json");
+        if (sn_write_text(sp, saved_spawn)) logf("Точка появления друзей (so.setspawn) сохранена.");
+        free(saved_spawn);
     }
     enable_mod(mods_dir);
     configure_ini(g_win64);

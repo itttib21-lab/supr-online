@@ -70,6 +70,15 @@ return {
   -- Logging: trace | debug | info | warn | error | silent
   log_level = "info",
 
+  -- Join-at-start spawn. When a player joins, they are teleported to the host's
+  -- spawn point (the starting house) instead of wherever their own save left them.
+  --   join_teleport = false  disables the auto-teleport on join.
+  --   spawn_point = { x=…, y=…, z=… }  pins the host's spawn point explicitly.
+  -- Normally leave spawn_point nil and use `so.setspawn` in-game: stand in the
+  -- starting house and run it once (saved to spawn_point.json, reused forever).
+  join_teleport = true,
+  spawn_point = nil,
+
   -- Keybinds (UE4SS Key names). Modifiers optional.
   keybinds = {
     menu   = "F6",   -- toggle the visible in-game interface panel

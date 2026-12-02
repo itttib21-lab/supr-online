@@ -179,6 +179,24 @@ function UE.set_rotation(actor, rot)
   end)
 end
 
+-- Teleport the local player pawn to a world position (join-at-start). Uses
+-- bTeleport=true so physics treats it as an instant move (no sweep/interp), and
+-- zeroes velocity so the player does not keep drifting after the jump. A small
+-- +Z lift avoids spawning embedded in the floor. Guarded; returns success.
+function UE.teleport_local(pos)
+  if not pos then return false end
+  local pawn = UE.player_pawn()
+  if not pawn then return false end
+  local ok = pcall(function()
+    pawn:K2_SetActorLocation({ X = pos.x, Y = pos.y, Z = pos.z + 20 }, false, {}, true)
+  end)
+  pcall(function()
+    local mc = pawn.CharacterMovement or pawn.MovementComponent
+    if mc then mc:StopMovementImmediately() end
+  end)
+  return ok and true or false
+end
+
 function UE.full_name(o)
   local ok, n = pcall(function() return o:GetFullName() end)
   if ok and n then return n end

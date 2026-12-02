@@ -130,6 +130,18 @@ function FileIpcAdapter:sample_dynamic(id)
   if s and s[id] then return s[id] end
   return nil
 end
+
+-- Join-at-start spawn point. Host: read what the mod wrote to up_world. Client:
+-- the replication engine stores the host's spawn point here, and flush relays it
+-- to the mod via down_state (the mod teleports the local player once).
+function FileIpcAdapter:get_spawn_point()
+  local s = self:_snap(self.up_world)
+  if s and s.spawn_point then return s.spawn_point end
+  return nil
+end
+function FileIpcAdapter:set_spawn_point(p)
+  self.spawn_point = p
+end
 function FileIpcAdapter:apply_dynamic(id, xf, etype)
   self.dyn_xforms[id] = { pos = xf.pos, rot = xf.rot, type = etype }
 end
@@ -169,6 +181,7 @@ function FileIpcAdapter:flush(session)
     avatar_vitals = self.avatar_vitals,
     dynamics = self.dyn_xforms,
     progression = self.progression_state,
+    spawn_point = self.spawn_point,
   })
   self.down_cmds:compact(512)
 end

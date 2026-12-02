@@ -295,6 +295,25 @@ expensive. v0.7.7:
   apply) and logs a breakdown to `UE4SS.log` when a tick exceeds `perf_log_ms`
   (30 ms; `0` disables). This pins any remaining freeze to the exact step.
 
+**Join-at-start spawn (v0.7.8).** A joining client used to stay wherever their
+own save left them — often a different part of the map than the host. Now the
+host publishes a **spawn point** and joiners are teleported there once:
+
+- **Capture (host).** `BridgeAdapter:start("host")` pins
+  `config.spawn_point` (set by `so.setspawn`, persisted to `spawn_point.json`)
+  or, by default, the host's own position at host time — typically the starting
+  house. It is written to `up_world.json` alongside the world scan.
+- **Transport.** `FileIpcAdapter:get_spawn_point()` reads it; every full
+  snapshot (`_build_snapshot`) carries `spawn_point`. On the client the
+  replication engine calls `adapter:set_spawn_point(p)`, and `flush` relays it
+  through `down_state.json`. A mid-session `so.setspawn` rewrites `up_world`, so
+  the next keyframe carries the new point (no reconnect needed).
+- **Apply (client).** The mod pump teleports the local pawn
+  (`K2_SetActorLocation` with `bTeleport=true`, velocity zeroed, +20 Z lift)
+  the first time a spawn point arrives, then latches `_join_spawned` — later
+  keyframes never yank the player again. `join_teleport=false` opts out;
+  `so.spawn` teleports on demand. All UE calls stay on the game thread.
+
 ## In-game interface (`ui/`)
 
 The visible interface is split into a **pure view-model** and a **renderer**:

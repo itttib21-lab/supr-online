@@ -91,9 +91,14 @@ function BridgeAdapter:start(role, ip, port)
   local xf = self.sup:sample_local_transform()
   local vitals = self.sup:sample_local_vitals()
   Log.info("session step 5/6: writing IPC snapshots ...")
+  -- Join-at-start spawn point (host): an explicitly configured starting-house
+  -- location, else the host's own position now. Broadcast to clients so they
+  -- appear here on join. _join_spawned gates the client's one-time teleport.
+  self.spawn_point = role == "host" and (self.config.spawn_point or (xf and xf.pos)) or nil
+  self._join_spawned = false
   -- World scan + dynamic id list go to their own (rarely rewritten) snapshot;
   -- the bridge reads them once when it starts hosting. Written BEFORE control.
-  self.up_world:write({ world_scan = scan, dyn_list = self.dyn_list })
+  self.up_world:write({ world_scan = scan, dyn_list = self.dyn_list, spawn_point = self.spawn_point })
   -- Dynamic poses live in up_dyn (host swept them above); up_state stays tiny.
   self.up_dyn:write(self.dyn_cache)
   self.dyn_dirty = false
@@ -185,7 +190,7 @@ function BridgeAdapter:pump()
       self.last_dyn_sample = now
       self.dyn_dirty = true
       -- id list changed: refresh the rarely-written world snapshot.
-      self.up_world:write({ world_scan = self.last_scan, dyn_list = self.dyn_list })
+      self.up_world:write({ world_scan = self.last_scan, dyn_list = self.dyn_list, spawn_point = self.spawn_point })
     end
     -- Refresh a bounded subset per pass (round-robin). A large dynamic set can
     -- never read thousands of transforms in one frame; unsampled ids keep their
@@ -250,6 +255,15 @@ function BridgeAdapter:pump()
   local st = self.down_state:read()
   if st then
     self.status = st
+    -- Join-at-start: teleport the local player to the host's spawn point once
+    -- (the starting house). Retries until the pawn is ready; then latches.
+    if self.role ~= "host" and st.spawn_point and not self._join_spawned
+        and self.config.join_teleport ~= false then
+      if self.sup:teleport_local(st.spawn_point) then
+        self._join_spawned = true
+        self.sup:notify("Spawned at the host's start point.")
+      end
+    end
     if st.progression and st.progression ~= self.last_prog then
       self.sup:apply_progression(st.progression)
       self.last_prog = st.progression
@@ -309,6 +323,16 @@ end
 -- Ask the host for a fresh full snapshot (heal any drift).
 function BridgeAdapter:request_resync()
   if self.active then self.up_events:append({ intent = { kind = "resync" } }) end
+end
+
+-- Host: pin a new join spawn point mid-session (so.setspawn). Rewrite up_world
+-- so the bridge picks it up immediately; it rides the next snapshot to clients.
+function BridgeAdapter:set_spawn_point(p)
+  if not p then return end
+  self.spawn_point = p
+  if self.active and self.role == "host" then
+    self.up_world:write({ world_scan = self.last_scan, dyn_list = self.dyn_list, spawn_point = p })
+  end
 end
 
 function BridgeAdapter:peer_list()

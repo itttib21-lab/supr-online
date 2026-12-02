@@ -31,6 +31,8 @@ local HELP = {
   "so.chat <text>        send chat",
   "so.name <name>        set display name",
   "so.set <key> <value>  change config live",
+  "so.setspawn           set join spawn point to where you stand (host)",
+  "so.spawn              teleport yourself to the join spawn point",
   "so.dumpactors [f]     list actor classes",
   "so.inspect <substr>   dump actor properties",
   "so.dumpplayer         dump player properties",
@@ -71,6 +73,10 @@ local function dispatch(controller, sub, args)
     Discovery.inspect(args[1])
   elseif sub == "dumpplayer" then
     Discovery.dump_player()
+  elseif sub == "setspawn" then
+    if controller.setspawn then controller.setspawn() else Log.warn("setspawn not available") end
+  elseif sub == "spawn" then
+    if controller.spawn then controller.spawn() else Log.warn("spawn not available") end
   else
     Log.info("==== Supraland Online commands ====")
     for _, line in ipairs(HELP) do Log.info("  " .. line) end
@@ -80,7 +86,8 @@ end
 -- Subcommands exposed both as "so <sub>" and as the documented "so.<sub>".
 local SUBCOMMANDS = {
   "menu", "ui", "host", "join", "leave", "stop", "status", "resync",
-  "chat", "say", "name", "rename", "set", "dumpactors", "inspect", "dumpplayer", "help",
+  "chat", "say", "name", "rename", "set", "setspawn", "spawn",
+  "dumpactors", "inspect", "dumpplayer", "help",
 }
 
 -- controller: { host, join, leave, status, chat, set_name, set_config, config }

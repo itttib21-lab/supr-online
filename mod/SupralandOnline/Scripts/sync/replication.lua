@@ -411,6 +411,8 @@ function Replication:_build_snapshot(now)
     names = self.names,
     dynamics = dynsnap,
     dyn_ts = now,
+    -- Join-at-start: where a joining client should appear (host's start point).
+    spawn_point = self.adapter.get_spawn_point and self.adapter:get_spawn_point() or nil,
   }
 end
 
@@ -592,6 +594,10 @@ function Replication:_client_message(conn, msg)
 
   elseif t == MSG.SNAPSHOT then
     if msg.names then for id, n in pairs(msg.names) do self.names[id] = n end end
+    -- Join-at-start: relay the host's spawn point to the mod (it teleports once).
+    if msg.spawn_point and self.adapter.set_spawn_point then
+      self.adapter:set_spawn_point(msg.spawn_point)
+    end
     local changes = self.world:apply_snapshot(msg.world)
     self:_apply_world_changes(changes)
     if self.progression:merge(msg.progression) then

@@ -92,4 +92,12 @@ function GameAdapter:apply_event(_name, _data) end
 
 function GameAdapter:notify(_text) end
 
+-- Join-at-start spawn. Optional.
+--   :get_spawn_point()      -> { x, y, z } | nil   (host: where joiners appear)
+--   :set_spawn_point(p)     (bridge: store the host's spawn point for the mod)
+--   :teleport_local(pos)    -> bool                (client: jump the local pawn)
+function GameAdapter:get_spawn_point() return nil end
+function GameAdapter:set_spawn_point(_p) end
+function GameAdapter:teleport_local(_pos) return false end
+
 return GameAdapter
