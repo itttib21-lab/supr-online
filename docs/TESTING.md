@@ -7,9 +7,9 @@ LuaSocket toolchain is built into `.toolchain/` (git-ignored).
 
 ```bash
 make toolchain     # build Lua 5.4 + LuaSocket (Linux/macOS; needs gcc, make, curl)
-make test          # unit + loopback integration  (78 tests)
+make test          # unit + loopback integration  (81 tests)
 make test-tcp      # real TCP + companion bridge   (4 tests)
-make test-all      # everything                    (82 tests)
+make test-all      # everything                    (85 tests)
 make sim           # scripted 5-player co-op demo over real TCP
 ```
 
@@ -72,6 +72,13 @@ Or run directly:
   `UE.defer` posts entry-point work to the game thread (inline when headless);
   and `menu.lua` keybinds / console commands **defer** the work instead of
   touching UE on the caller's thread.
+- `test_actor_enum.lua` — safe actor enumeration + JSON-safe progression
+  (v0.7.3, the *second* F7 "fatal error" fix): `UE.all_actors` uses UE4SS-native
+  `FindAllOf("Actor")` (a plain Lua table incl. subclasses) and filters invalid
+  actors, returning `{}` when it finds nothing instead of falling through to the
+  crash-prone `GetAllActorsOfClass` + `TArray` path; `read_progression` keeps only
+  plain boolean/number/string values so UE4SS bitfield/struct userdata never
+  reaches the JSON encoder.
 
 ### `tests/run_tcp.lua` (real sockets + files)
 - `test_tcp.lua` — host + 3 clients + late joiner over **real TCP loopback**;

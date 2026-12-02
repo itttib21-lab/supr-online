@@ -185,36 +185,44 @@ function UE.kismet_system()
   return nil
 end
 
--- Enumerate all actors via GameplayStatics.GetAllActorsOfClass(AActor). Returns
--- a plain Lua list of valid actor userdata. Guarded; returns {} on any failure.
+-- Enumerate all actors. Returns a plain Lua list of valid actor userdata.
+-- Primary path: FindAllOf("Actor") — UE4SS-native, returns a numerically indexed
+-- Lua table of ALL instances including Blueprint subclasses (per UE4SS docs).
+-- This avoids GameplayStatics.GetAllActorsOfClass + TArray iteration, whose
+-- out-array handling could read invalid memory and crash ("Fatal error!") on
+-- some builds. GetAllActorsOfClass is kept only as a guarded fallback.
 function UE.all_actors()
   local out = {}
+  local ok, arr = pcall(function() return FindAllOf("Actor") end)
+  if ok then
+    -- FindAllOf ran: trust its result. It returns a 1-indexed table of all
+    -- instances, or nil when there are none (e.g. not in a loaded world). A nil
+    -- here means "no actors", NOT "call failed" — so do NOT fall through to the
+    -- crash-prone GetAllActorsOfClass path in that case.
+    if type(arr) == "table" then
+      for _, a in ipairs(arr) do
+        if UE.is_valid(a) then out[#out + 1] = a end
+      end
+    end
+    return out
+  end
+  -- Last resort ONLY if FindAllOf is unavailable on this build: guarded
+  -- GameplayStatics.GetAllActorsOfClass with numeric (no ForEach) iteration.
   local gs = UE.gameplay_statics()
   local ctx = UE.player_pawn() or UE.player_controller()
   if not gs or not ctx then return out end
-  local ok, actor_class = pcall(function() return StaticFindObject("/Script/Engine.Actor") end)
-  if not ok or not actor_class then return out end
-  local ok2, arr = pcall(function() return gs:GetAllActorsOfClass(ctx, actor_class) end)
-  if not ok2 or not arr then return out end
-  -- TArray iteration differs across UE4SS versions; try ForEach then numeric.
-  local collected = false
+  local okc, actor_class = pcall(function() return StaticFindObject("/Script/Engine.Actor") end)
+  if not okc or not actor_class then return out end
+  local ok2, arr2 = pcall(function() return gs:GetAllActorsOfClass(ctx, actor_class) end)
+  if not ok2 or not arr2 then return out end
   pcall(function()
-    arr:ForEach(function(_i, elem)
-      local a = elem.get and elem:get() or elem
+    local n = arr2:GetArrayNum()
+    for i = 1, n do
+      local a = arr2[i]
+      if a and a.get then a = a:get() end
       if UE.is_valid(a) then out[#out + 1] = a end
-    end)
-    collected = true
+    end
   end)
-  if not collected then
-    pcall(function()
-      local n = arr:GetArrayNum()
-      for i = 1, n do
-        local a = arr[i]
-        if a and a.get then a = a:get() end
-        if UE.is_valid(a) then out[#out + 1] = a end
-      end
-    end)
-  end
   return out
 end
 

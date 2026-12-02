@@ -17,7 +17,7 @@ local json = require("util.json")
 local Protocol = {}
 
 Protocol.VERSION = 3          -- bump on breaking wire changes (v3: host-time clock sync)
-Protocol.MOD_VERSION = "0.7.2" -- 0.7.2: all logic on game thread (no async Lua race); 0.7.1: F7 marshaling; 0.7.0: cutscenes + secrets
+Protocol.MOD_VERSION = "0.7.3" -- 0.7.3: safe actor enum (FindAllOf) + host step logs + plain-value progression; 0.7.2: game-thread-only logic
 Protocol.MAX_FRAME = 8 * 1024 * 1024 -- 8 MiB hard cap (anti-corruption / abuse)
 
 -- Message types. Direction noted: C->H client to host, H->C host to client,

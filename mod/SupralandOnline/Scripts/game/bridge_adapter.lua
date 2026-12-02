@@ -58,17 +58,28 @@ function BridgeAdapter:start(role, ip, port)
   self.role = role
   self.dyn_list = nil
   self.last_dyn_scan = 0
+  -- Step logs: if the game crashes on a native call, the LAST line printed
+  -- pinpoint the failing step (see UE4SS.log).
+  Log.info("session step 1/6: scanning world ...")
   local scan = self.sup:enumerate_world()
   self.last_scan = scan
+  Log.info("session step 2/6: reading progression ...")
   self.prog_seed = self.sup:read_progression()
-  if role == "host" then self.dyn_list = self.sup:enumerate_dynamics() end
+  if role == "host" then
+    Log.info("session step 3/6: enumerating dynamics ...")
+    self.dyn_list = self.sup:enumerate_dynamics()
+  end
+  Log.info("session step 4/6: sampling transform + vitals ...")
+  local xf = self.sup:sample_local_transform()
+  local vitals = self.sup:sample_local_vitals()
+  Log.info("session step 5/6: writing IPC snapshots ...")
   -- World scan goes to its own (rarely rewritten) snapshot; the bridge reads it
   -- once when it starts hosting. Written BEFORE control.json so it is ready.
   self.up_world:write({ world_scan = scan })
   self.up_state:write({
-    transform = self.sup:sample_local_transform(),
+    transform = xf,
     progression_seed = self.prog_seed,
-    vitals = self.sup:sample_local_vitals(),
+    vitals = vitals,
     dyn_list = self.dyn_list,
     ready = true,
   })
@@ -79,6 +90,7 @@ function BridgeAdapter:start(role, ip, port)
       self.up_events:append({ intent = { kind = "set_entity", id = e.id, type = e.type, props = e.props } })
     end
   end
+  Log.info("session step 6/6: signaling bridge ...")
   self.control:write({
     active = true, role = role, ip = ip, port = port or self.config.host_port,
     bind = self.config.bind_address, name = self.config.player_name,

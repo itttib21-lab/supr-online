@@ -178,6 +178,22 @@ all logic to the game thread. All UE access is additionally wrapped in
 `pcall` + `IsValid`. The bridge runs its own process loop with non-blocking
 sockets (`settimeout(0)`), so it never blocks on I/O.
 
+**Actor enumeration (v0.7.3).** Even with the threading fixed, `F7` still crashed
+on the user's build: the world scan reported `0 … of 0 total` and the game then
+hit a native "Fatal error!". The culprit was `UE.all_actors` using
+`GameplayStatics:GetAllActorsOfClass` and iterating the returned **`TArray`** —
+out-array marshaling that can read invalid memory on some UE4SS/UE builds (a
+native crash `pcall` cannot catch). v0.7.3 switches to UE4SS-native
+**`FindAllOf("Actor")`**, which returns a plain 1-indexed Lua table of *all*
+instances including Blueprint subclasses (or `nil` when there are none). A
+successful `FindAllOf` call is trusted even when it returns `nil` (= "no actors",
+e.g. not in a loaded world) so we never fall through to the crash-prone path;
+`GetAllActorsOfClass` remains only as a guarded last resort if `FindAllOf` is
+absent. Progression reads now keep only plain boolean/number/string values, so
+UE4SS bitfield/struct userdata never reaches the JSON encoder. Host start logs
+six numbered steps (`session step N/6 …`) so any future native crash is pinned to
+the exact failing step in `UE4SS.log`.
+
 ## In-game interface (`ui/`)
 
 The visible interface is split into a **pure view-model** and a **renderer**:

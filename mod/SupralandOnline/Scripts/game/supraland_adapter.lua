@@ -415,24 +415,34 @@ function SupralandAdapter:remove_entity(id)
 end
 
 -- ---- progression ----
+-- UE4SS can return non-plain values for some properties (bitfield bools come
+-- back as TrivialObject userdata, enums/structs as userdata). Only plain Lua
+-- booleans/numbers/strings are safe to replicate / JSON-encode, so filter.
+local function plain(v)
+  local t = type(v)
+  if t == "boolean" or t == "number" or t == "string" then return v end
+  return nil
+end
+
 function SupralandAdapter:read_progression()
   -- Seed the host's shared progression from the local player's current values.
-  -- Called from async start(); marshal the UE reads to the game thread.
   local ok, state = UE.on_game_thread(function()
     local st = { flags = {}, gset = {}, counters = {}, lww = {} }
     local pawn = UE.player_pawn()
     if not pawn then return st end
     for _, f in ipairs(self.bindings.progress_fields) do
-      local v = UE.read_prop(pawn, f.prop)
-      if v ~= nil then
-        if f.kind == "flag" and v then
-          st.flags[f.key] = true
-        elseif f.kind == "count" and type(v) == "number" then
-          st.counters[f.key] = { [self.pid] = { p = v, n = 0 } }
-        elseif f.kind == "lww" then
-          st.lww[f.key] = { v = v, ts = os.time(), node = self.pid }
+      if f.prop then
+        local v = plain(UE.read_prop(pawn, f.prop))
+        if v ~= nil then
+          if f.kind == "flag" and v == true then
+            st.flags[f.key] = true
+          elseif f.kind == "count" and type(v) == "number" then
+            st.counters[f.key] = { [self.pid] = { p = v, n = 0 } }
+          elseif f.kind == "lww" then
+            st.lww[f.key] = { v = v, ts = os.time(), node = self.pid }
+          end
+          self.progress_last[f.key] = v
         end
-        self.progress_last[f.key] = v
       end
     end
     return st
@@ -514,17 +524,19 @@ function SupralandAdapter:poll_intents()
     local pawn = UE.player_pawn()
     if pawn then
       for _, f in ipairs(self.bindings.progress_fields) do
-        local v = UE.read_prop(pawn, f.prop)
-        if v ~= nil and v ~= self.progress_last[f.key] then
-          local prev = self.progress_last[f.key]
-          self.progress_last[f.key] = v
-          if f.kind == "flag" and v then
-            q[#q + 1] = { kind = "progress", op = "flag", key = f.key }
-          elseif f.kind == "count" and type(v) == "number" then
-            local delta = v - (type(prev) == "number" and prev or 0)
-            if delta ~= 0 then q[#q + 1] = { kind = "progress", op = "count", key = f.key, delta = delta } end
-          elseif f.kind == "lww" then
-            q[#q + 1] = { kind = "progress", op = "lww", key = f.key, value = v, ts = os.time() }
+        if f.prop then
+          local v = plain(UE.read_prop(pawn, f.prop))
+          if v ~= nil and v ~= self.progress_last[f.key] then
+            local prev = self.progress_last[f.key]
+            self.progress_last[f.key] = v
+            if f.kind == "flag" and v == true then
+              q[#q + 1] = { kind = "progress", op = "flag", key = f.key }
+            elseif f.kind == "count" and type(v) == "number" then
+              local delta = v - (type(prev) == "number" and prev or 0)
+              if delta ~= 0 then q[#q + 1] = { kind = "progress", op = "count", key = f.key, delta = delta } end
+            elseif f.kind == "lww" then
+              q[#q + 1] = { kind = "progress", op = "lww", key = f.key, value = v, ts = os.time() }
+            end
           end
         end
       end

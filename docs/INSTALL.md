@@ -134,7 +134,7 @@ class/property names vary. See [CALIBRATION.md](CALIBRATION.md):
 
 | Symptom | Fix |
 |---|---|
-| **Fatal error / crash when pressing F7 (or F8)** | Update to **0.7.2+** (re-run the installer). In 0.7.0–0.7.1 the mod ran Lua on UE4SS's worker/async thread at the same time as the game thread, racing the shared Lua state and crashing the game. 0.7.2 runs all mod logic on the game thread only. |
+| **Fatal error / crash when pressing F7 (or F8)** | Update to **0.7.3+** (re-run the installer). Two separate causes were fixed: 0.7.0–0.7.1 ran Lua on UE4SS's worker/async thread alongside the game thread (shared-state race) — 0.7.2 moved all logic to the game thread; then 0.7.0–0.7.2 enumerated actors via `GetAllActorsOfClass` + `TArray` iteration, which could read invalid memory and crash natively — 0.7.3 uses UE4SS-native `FindAllOf("Actor")`. If it still crashes, send `UE4SS.log`: the last `session step N/6 …` line pinpoints the failing step. |
 | `world scan: 0 syncable actors` | Load a save (be in-world, not in the menu) and press F7 again. If still 0, run `so.dumpactors` and share the class list — the bindings need calibration for your game version (see `CALIBRATION.md`). |
 | `so.host` says "Bridge not running" | Start `run_bridge.bat`; keep it open. |
 | Bridge: "LuaSocket not found" | Build/download the runtime (step 2). |
