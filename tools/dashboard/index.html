@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Supraland Online — Live Co-op Sync</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header>
+    <div class="title">
+      <span class="logo">◆</span>
+      <div>
+        <h1>Supraland Online</h1>
+        <p>Live co-op sync engine · host-authoritative · over Radmin VPN</p>
+      </div>
+    </div>
+    <div class="conn" id="conn">connecting…</div>
+  </header>
+
+  <main>
+    <section class="stage">
+      <div class="stage-head">
+        <span>World map — click to move the selected player</span>
+        <span class="hint">Objects show the <b>host's authoritative state</b>; every friend converges to it.</span>
+      </div>
+      <canvas id="map" width="660" height="500"></canvas>
+      <div class="legend">
+        <span><i class="sw door"></i>door</span>
+        <span><i class="sw coin"></i>coin</span>
+        <span><i class="sw chest"></i>chest</span>
+        <span><i class="sw switch"></i>switch</span>
+        <span><i class="sw player"></i>player (+health)</span>
+        <span><i class="sw enemy"></i>enemy (host-simulated)</span>
+      </div>
+    </section>
+
+    <aside class="panel">
+      <div class="card">
+        <h2>Shared progression</h2>
+        <div class="stat"><span>🪙 Coins (pooled)</span><b id="coins">0</b></div>
+        <div class="stat"><span>🧩 World entities</span><b id="wcount">0</b></div>
+        <div class="chips" id="abilities"></div>
+        <div class="chips" id="secrets"></div>
+      </div>
+
+      <div class="card">
+        <h2>Players &amp; sync</h2>
+        <ul id="peers" class="peers"></ul>
+        <button id="addFriend" class="btn ghost">+ Add friend</button>
+      </div>
+
+      <div class="card">
+        <h2>Act as <select id="actor"></select></h2>
+        <div class="grid">
+          <button class="btn" data-act="door">Toggle red door</button>
+          <button class="btn" data-act="door2">Toggle blue door</button>
+          <button class="btn" data-act="chest">Loot chest</button>
+          <button class="btn" data-act="switch">Flip switch</button>
+          <button class="btn" data-act="coin">Collect nearest coin</button>
+          <button class="btn" data-act="earn">Find 10 coins</button>
+          <button class="btn" data-act="ability">Unlock double-jump</button>
+          <button class="btn" data-act="secret">Discover a secret</button>
+        </div>
+        <p class="note">Actions become <b>intents</b> sent to the host, which validates,
+        applies, and replicates deltas to everyone — watch the sync dots turn green.</p>
+      </div>
+    </aside>
+  </main>
+
+  <footer>
+    This visualization drives the <b>actual Lua replication engine</b> from the mod
+    (<code>sync/replication.lua</code>) over the in-memory transport. The same engine is
+    verified over real TCP + the companion bridge by <code>make test-all</code> (28 tests).
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
