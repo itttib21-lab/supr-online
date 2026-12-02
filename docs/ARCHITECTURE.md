@@ -274,6 +274,27 @@ ms on a big level), and the two could coincide. v0.7.6 replaces both with one
 If a machine still hitches during a walk, lower `scan_budget` (e.g.
 `so.set scan_budget 60`).
 
+**Camera-movement freezes + the pump profiler (v0.7.7).** A remaining freeze
+correlated with moving the camera: when the player moves, the transform changes,
+so `up_state` is written every tick (idle writes are skipped). The old atomic
+write (`tmp` + `os.remove` + `os.rename`) fails and retries on Windows whenever
+the bridge holds the file open for reading, making each moving-player write
+expensive. v0.7.7:
+
+- **Direct snapshot writes.** `write_atomic` now truncate+writes in place (no
+  temp/rename). Readers tolerate a torn read (`json.decode` is pcall-guarded; the
+  mailbox skips incomplete lines), so an occasional partial read just falls back
+  to the previous value for one tick.
+- **Cached actor classification.** The walk memoizes each actor's category
+  (weak-keyed), so the first walk pays the class-name reflection and later rescans
+  reuse it — periodic walks become cheap table lookups.
+- **No synchronous client walk.** `_find_actor` never full-walks; a missing id
+  kicks the incremental walk (throttled) and applies on a later snapshot/resync.
+  The client index is seeded once at join.
+- **Pump profiler.** Each pump times its four sections (state / intents / cmds /
+  apply) and logs a breakdown to `UE4SS.log` when a tick exceeds `perf_log_ms`
+  (30 ms; `0` disables). This pins any remaining freeze to the exact step.
+
 ## In-game interface (`ui/`)
 
 The visible interface is split into a **pure view-model** and a **renderer**:

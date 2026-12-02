@@ -84,10 +84,15 @@ function SupralandAdapter:ctor(opts)
   self.world_cursor = 0
   -- Incremental actor walk: classify at most scan_budget actors per pump tick so
   -- a full-level rescan never stalls a frame. Client index rescans are throttled.
-  self.scan_budget = self.config.scan_budget or 120
+  self.scan_budget = self.config.scan_budget or 60
   self.client_scan_interval = self.config.client_scan_interval or 2.0
   self._last_client_scan = 0
   self.dyn_list = nil          -- cached dynamic id list (kept fresh by the walk)
+  -- Per-actor category cache (weak keys): the first walk pays the class-name
+  -- reflection; later rescans reuse the result, so periodic walks are cheap.
+  -- Weak keys let GC drop entries for actors that are gone.
+  self._actor_cat = setmetatable({}, { __mode = "k" })
+  self._index_seeded = false
   self.progress_last = {}    -- key -> last local value (for change detection)
   self._pawn_class = nil
 end
@@ -284,7 +289,13 @@ function SupralandAdapter:_walk_step(budget)
   for i = self._walk_cursor + 1, stop do
     local actor = list[i]
     if UE.is_valid(actor) then
-      local cat = self.bindings.match_category(UE.class_name(actor))
+      -- Cached classification: class-name reflection is the expensive part, so
+      -- reuse it across rescans (same actors => same class). false = no match.
+      local cat = self._actor_cat[actor]
+      if cat == nil then
+        cat = self.bindings.match_category(UE.class_name(actor)) or false
+        self._actor_cat[actor] = cat
+      end
       if cat then
         local id = UE.full_name(actor)
         if id then
@@ -446,25 +457,31 @@ function SupralandAdapter:read_entity(id)
 end
 
 -- ---- client: apply replicated world state ----
--- Client index rescans are throttled: a world snapshot can reference many ids
--- that are not indexed yet, and a full walk per missing id would freeze the
--- frame repeatedly. At most one walk per client_scan_interval; missing entities
--- simply apply on a later snapshot / resync.
+-- The client index is built ONCE synchronously at join (a one-time load hitch),
+-- then kept fresh by the incremental walk that already runs in poll_intents.
+-- _find_actor NEVER does a synchronous full walk: a missing id just kicks the
+-- incremental walk (throttled) and applies on a later snapshot / resync. This
+-- removes the repeated full-level freezes when a world snapshot references many
+-- not-yet-indexed ids.
 function SupralandAdapter:_client_rescan()
   local now = self:now()
   if now - (self._last_client_scan or 0) < self.client_scan_interval then return end
   self._last_client_scan = now
-  UE.on_game_thread(function() self.actor_index = self:_scan() end)
+  -- Force the incremental walk to (re)start on the next poll_intents; do NOT
+  -- walk synchronously here (that froze a frame).
+  if not self._walk_list then self.last_scan = 0 end
 end
 
 function SupralandAdapter:_ensure_index()
-  if next(self.actor_index) == nil then self:_client_rescan() end
+  if next(self.actor_index) == nil and not self._index_seeded then
+    self._index_seeded = true
+    UE.on_game_thread(function() self.actor_index = self:_scan() end)  -- one-time
+  end
 end
 
 function SupralandAdapter:_find_actor(id)
   local info = self.actor_index[id]
   if info and UE.is_valid(info.actor) then return info end
-  -- Throttled rescan if missing (actor may have streamed in).
   self:_client_rescan()
   info = self.actor_index[id]
   if info and UE.is_valid(info.actor) then return info end

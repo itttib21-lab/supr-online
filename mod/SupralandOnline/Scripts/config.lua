@@ -52,9 +52,11 @@ return {
   dyn_apply_budget = 48,    -- client: max remote dynamic puppets applied per pass
   dyn_scan_interval = 20.0, -- seconds between dynamic re-enumeration (reads cached list)
   compact_interval = 2.0,   -- seconds between intent-mailbox compactions (not every tick)
-  scan_budget = 120,        -- actors classified per pump tick during a rescan walk
+  scan_budget = 60,         -- actors classified per pump tick during a rescan walk
                             -- (spreads the full-level walk across frames; no freeze)
   client_scan_interval = 2.0, -- min seconds between client index rescans (anti-storm)
+  perf_log_ms = 30,         -- log a pump breakdown to UE4SS.log when a tick exceeds
+                            -- this many ms (diagnoses freezes; 0 disables)
 
   -- Reliability.
   resync_interval = 30,    -- host sends a full keyframe snapshot every N seconds (0=off)

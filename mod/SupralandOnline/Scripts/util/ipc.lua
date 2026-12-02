@@ -23,19 +23,17 @@ local function read_all(path)
   return s
 end
 
+-- Write a snapshot. Direct truncate+write (no temp file / rename): on Windows
+-- the remove+rename dance fails and retries whenever the bridge process holds
+-- the file open for reading, which made every moving-player write expensive.
+-- Readers are tolerant of a partial read (json.decode is pcall-guarded and the
+-- mailbox skips incomplete lines), so a occasionally-torn read just falls back
+-- to the previous value for one tick.
 local function write_atomic(path, content)
-  local tmp = path .. ".tmp"
-  local f = io.open(tmp, "w")
+  local f = io.open(path, "w")
   if not f then return false end
   f:write(content)
   f:close()
-  os.remove(path)
-  local ok = os.rename(tmp, path)
-  if not ok then
-    -- Windows rename can fail if target exists; fall back to direct write.
-    local g = io.open(path, "w")
-    if g then g:write(content); g:close(); os.remove(tmp) end
-  end
   return true
 end
 

@@ -156,6 +156,12 @@ end
 function BridgeAdapter:pump()
   if not self.active then return end
   local now = self.sup:now()
+  -- Perf profiler: log any pump slower than perf_log_ms, broken down by section,
+  -- so a freeze can be pinned to the exact step in UE4SS.log. os.clock = CPU time
+  -- (ms resolution); captures expensive Lua / UE4SS reflection work.
+  local _clk = os.clock
+  local _perf = (self.config.perf_log_ms or 30) / 1000
+  local _t0 = _clk()
 
   -- 1) Push local state up to the bridge (transform, vitals, host dynamics).
   -- The pump runs as a game-thread action, so every sup read below executes
@@ -206,6 +212,7 @@ function BridgeAdapter:pump()
     end
   end
   self.up_state:write(up)
+  local _t1 = _clk()
   local intents = self.sup:poll_intents()
   if #intents > 0 then
     local batch = {}
@@ -219,6 +226,7 @@ function BridgeAdapter:pump()
     self.last_compact = now
     self.up_events:compact(512)
   end
+  local _t2 = _clk()
 
   -- 2) Apply must-not-drop commands from the bridge.
   local cmds = self.down_cmds:read_new()
@@ -236,6 +244,7 @@ function BridgeAdapter:pump()
     end
   end
   self.down_cmds:ack()
+  local _t3 = _clk()
 
   -- 3) Apply latest-wins state (progression + avatars + dynamics + vitals).
   local st = self.down_state:read()
@@ -284,6 +293,12 @@ function BridgeAdapter:pump()
         self.sup:set_avatar_vitals(id, v.hp, v.maxhp)
       end
     end
+  end
+  local _t4 = _clk()
+  local total = _t4 - _t0
+  if _perf > 0 and total >= _perf then
+    Log.warn(string.format("pump perf: total %.0fms | state %.0f | intents %.0f | cmds %.0f | apply %.0f",
+      total * 1000, (_t1 - _t0) * 1000, (_t2 - _t1) * 1000, (_t3 - _t2) * 1000, (_t4 - _t3) * 1000))
   end
 end
 

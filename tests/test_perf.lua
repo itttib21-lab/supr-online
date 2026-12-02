@@ -281,18 +281,41 @@ H.test("perf: rescan walk is incremental and classifies world + dynamics", funct
   UE.all_actors, UE.class_name, UE.full_name, UE.is_valid = sa, sc, sf, sv
 end)
 
-H.test("perf: client index rescan is throttled (no per-id scan storm)", function()
+H.test("perf: client _find_actor never does a synchronous full walk", function()
   local a = SupralandAdapter.new({ config = { client_scan_interval = 2.0 } })
   local t = 1000
   a.now = function() return t end
-  local scans = 0
+  local walks = 0
   local sa, sv = UE.all_actors, UE.is_valid
-  UE.all_actors = function() scans = scans + 1; return {} end
+  UE.all_actors = function() walks = walks + 1; return {} end
   UE.is_valid = function() return true end
-  a:_find_actor("missing_1"); H.eq(scans, 1, "first missing id triggers one scan")
-  a:_find_actor("missing_2"); H.eq(scans, 1, "second missing id within interval -> no scan")
-  a:_find_actor("missing_3"); H.eq(scans, 1, "still throttled")
+  a:_find_actor("missing_1")
+  a:_find_actor("missing_2")
+  H.eq(walks, 0, "no synchronous full walk from _find_actor")
+  H.eq(a._last_client_scan, 1000, "kicked the incremental walk (throttle recorded)")
+  a:_find_actor("missing_3")
+  H.eq(a._last_client_scan, 1000, "within interval -> throttled")
   t = t + 2.1
-  a:_find_actor("missing_4"); H.eq(scans, 2, "after interval -> one more scan")
+  a:_find_actor("missing_4")
+  H.eq(a._last_client_scan, 1002.1, "after interval -> kick again")
+  H.eq(walks, 0, "still never a synchronous walk")
   UE.all_actors, UE.is_valid = sa, sv
+end)
+
+H.test("perf: actor classification is cached across walks", function()
+  local a = SupralandAdapter.new({ config = { scan_budget = 100 } })
+  local actors = { "door1", "coin1", "light1" }
+  local class_calls = 0
+  local sa, sc, sf, sv = UE.all_actors, UE.class_name, UE.full_name, UE.is_valid
+  UE.all_actors = function() return actors end
+  UE.is_valid = function() return true end
+  UE.class_name = function(o) class_calls = class_calls + 1; return o end
+  UE.full_name = function(o) return "id_" .. o end
+  Bindings.reset_match_cache()
+  a:_full_walk()
+  local first = class_calls
+  H.eq(first, 3, "first walk classifies each actor once")
+  a:_full_walk()
+  H.eq(class_calls, first, "second walk reuses cached classification (no reflection)")
+  UE.all_actors, UE.class_name, UE.full_name, UE.is_valid = sa, sc, sf, sv
 end)

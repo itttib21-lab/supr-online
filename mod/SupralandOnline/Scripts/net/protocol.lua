@@ -17,7 +17,7 @@ local json = require("util.json")
 local Protocol = {}
 
 Protocol.VERSION = 3          -- bump on breaking wire changes (v3: host-time clock sync)
-Protocol.MOD_VERSION = "0.7.6" -- 0.7.6: incremental actor walk (no periodic full-level freeze) + throttled client rescan; 0.7.5: file-IPC/idle-write perf
+Protocol.MOD_VERSION = "0.7.7" -- 0.7.7: cached actor classification, direct file writes, pump profiler, no client sync-walk; 0.7.6: incremental walk
 Protocol.MAX_FRAME = 8 * 1024 * 1024 -- 8 MiB hard cap (anti-corruption / abuse)
 
 -- Message types. Direction noted: C->H client to host, H->C host to client,
