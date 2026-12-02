@@ -50,8 +50,11 @@ return {
   dyn_sample_hz = 12,       -- host dynamic-entity (enemy/physics) transform sample rate
   dyn_sample_budget = 48,   -- max dynamics sampled per pass (round-robin over the rest)
   dyn_apply_budget = 48,    -- client: max remote dynamic puppets applied per pass
-  dyn_scan_interval = 20.0, -- seconds between dynamic re-enumeration (full actor walk)
+  dyn_scan_interval = 20.0, -- seconds between dynamic re-enumeration (reads cached list)
   compact_interval = 2.0,   -- seconds between intent-mailbox compactions (not every tick)
+  scan_budget = 120,        -- actors classified per pump tick during a rescan walk
+                            -- (spreads the full-level walk across frames; no freeze)
+  client_scan_interval = 2.0, -- min seconds between client index rescans (anti-storm)
 
   -- Reliability.
   resync_interval = 30,    -- host sends a full keyframe snapshot every N seconds (0=off)

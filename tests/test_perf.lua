@@ -246,3 +246,53 @@ H.test("perf: json encodes integers fast and round-trips", function()
   local dec = json.decode(json.encode({ a = 1, b = 2.5, c = { 1, 2, 3 }, d = "x" }))
   H.eq(dec.a, 1); H.eq(dec.b, 2.5); H.eq(dec.c[3], 3); H.eq(dec.d, "x")
 end)
+
+-- ---- v0.7.6: incremental actor walk (no periodic full-level freeze) ----
+
+H.test("perf: rescan walk is incremental and classifies world + dynamics", function()
+  local a = SupralandAdapter.new({ config = { scan_budget = 2, rescan_interval = 999 } })
+  -- 3 doors (world only), 2 movable blocks (dynamic_only), 1 light (no match).
+  local actors = { "door1", "door2", "door3", "movableblock1", "movableblock2", "light1" }
+  local sa, sc, sf, sv = UE.all_actors, UE.class_name, UE.full_name, UE.is_valid
+  UE.all_actors = function() return actors end
+  UE.is_valid = function() return true end
+  UE.class_name = function(o) return o end
+  UE.full_name = function(o) return "id_" .. o end
+  Bindings.reset_match_cache()
+  a:_walk_begin()
+  H.eq(a._walk_n, 6, "walk sees all actors")
+  H.eq(a:_walk_step(2), false, "budget 2 of 6 -> not done")
+  H.eq(a._walk_cursor, 2, "only budget actors classified per step")
+  H.eq(a:_walk_step(2), false)
+  H.eq(a:_walk_step(2), true, "6 of 6 -> cycle complete")
+  local wc, dc = 0, 0
+  for _ in pairs(a._walk_world) do wc = wc + 1 end
+  for _ in pairs(a._walk_dyn) do dc = dc + 1 end
+  H.eq(wc, 3, "3 doors in world channel")
+  H.eq(dc, 2, "2 movable blocks in dynamic channel")
+  -- Committing dynamics caches the list; enumerate_dynamics then needs no walk.
+  a:_commit_dynamics(a._walk_dyn)
+  H.eq(#a.dyn_list, 2)
+  local calls = 0
+  UE.all_actors = function() calls = calls + 1; return actors end
+  local lst = a:enumerate_dynamics()
+  H.eq(calls, 0, "enumerate_dynamics returns cached list (no full-level walk)")
+  H.eq(#lst, 2)
+  UE.all_actors, UE.class_name, UE.full_name, UE.is_valid = sa, sc, sf, sv
+end)
+
+H.test("perf: client index rescan is throttled (no per-id scan storm)", function()
+  local a = SupralandAdapter.new({ config = { client_scan_interval = 2.0 } })
+  local t = 1000
+  a.now = function() return t end
+  local scans = 0
+  local sa, sv = UE.all_actors, UE.is_valid
+  UE.all_actors = function() scans = scans + 1; return {} end
+  UE.is_valid = function() return true end
+  a:_find_actor("missing_1"); H.eq(scans, 1, "first missing id triggers one scan")
+  a:_find_actor("missing_2"); H.eq(scans, 1, "second missing id within interval -> no scan")
+  a:_find_actor("missing_3"); H.eq(scans, 1, "still throttled")
+  t = t + 2.1
+  a:_find_actor("missing_4"); H.eq(scans, 2, "after interval -> one more scan")
+  UE.all_actors, UE.is_valid = sa, sv
+end)

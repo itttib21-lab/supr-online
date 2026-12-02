@@ -82,6 +82,12 @@ function SupralandAdapter:ctor(opts)
   self.world_poll_budget = self.config.world_poll_budget or 120
   self.last_world_poll = 0
   self.world_cursor = 0
+  -- Incremental actor walk: classify at most scan_budget actors per pump tick so
+  -- a full-level rescan never stalls a frame. Client index rescans are throttled.
+  self.scan_budget = self.config.scan_budget or 120
+  self.client_scan_interval = self.config.client_scan_interval or 2.0
+  self._last_client_scan = 0
+  self.dyn_list = nil          -- cached dynamic id list (kept fresh by the walk)
   self.progress_last = {}    -- key -> last local value (for change detection)
   self._pawn_class = nil
 end
@@ -255,50 +261,88 @@ function SupralandAdapter:_read_props(actor, cat)
   return props
 end
 
-function SupralandAdapter:_scan()
-  local actors = UE.all_actors()
-  self._last_total_actors = #actors   -- diagnostic: total actors in the level
-  local found = {}
-  for _, actor in ipairs(actors) do
-    local cname = UE.class_name(actor)
-    local cat = self.bindings.match_category(cname)
-    -- dynamic_only categories (pure transform sync) skip the discrete channel.
-    if cat and not cat.dynamic_only then
-      local id = UE.full_name(actor)
-      if id then
-        found[id] = { actor = actor, cat = cat }
-      end
-    end
-  end
-  return found
+-- ---- unified actor walk (world + dynamics in one pass) ----
+-- One FindAllOf per cycle; the per-actor classification (class name + category +
+-- full name) is the expensive part, so it is spread across pump ticks in the
+-- incremental form. This removes the periodic full-level walk that froze a frame
+-- every rescan. Start / client fallback use the synchronous full form.
+
+function SupralandAdapter:_walk_begin()
+  self._walk_list = UE.all_actors()
+  self._walk_n = #self._walk_list
+  self._last_total_actors = self._walk_n   -- diagnostic: total actors in level
+  self._walk_cursor = 0
+  self._walk_world = {}
+  self._walk_dyn = {}
 end
 
--- ---- dynamic entities (host simulates; clients puppet) ----
-
-function SupralandAdapter:enumerate_dynamics()
-  local out = {}
-  UE.on_game_thread(function()
-    local seen = {}
-    for _, actor in ipairs(UE.all_actors()) do
-      local cname = UE.class_name(actor)
-      local cat = self.bindings.match_category(cname)
-      if cat and cat.dynamic then
+-- Advance the walk by up to `budget` actors. Returns true when the cycle ends.
+function SupralandAdapter:_walk_step(budget)
+  if not self._walk_list then self:_walk_begin() end
+  local list, n = self._walk_list, self._walk_n
+  local stop = math.min(n, self._walk_cursor + budget)
+  for i = self._walk_cursor + 1, stop do
+    local actor = list[i]
+    if UE.is_valid(actor) then
+      local cat = self.bindings.match_category(UE.class_name(actor))
+      if cat then
         local id = UE.full_name(actor)
         if id then
-          seen[id] = true
-          self.dyn_index[id] = { actor = actor, cat = cat }
-          out[#out + 1] = { id = id, type = cat.type }
+          if cat.dynamic then self._walk_dyn[id] = { actor = actor, cat = cat } end
+          -- dynamic_only categories skip the discrete world channel.
+          if not cat.dynamic_only then self._walk_world[id] = { actor = actor, cat = cat } end
         end
       end
     end
-    -- Drop stale entries.
-    for id in pairs(self.dyn_index) do
-      if not seen[id] then
-        self.dyn_index[id] = nil; self.dyn_puppeted[id] = nil; self.dyn_applied[id] = nil
-      end
+  end
+  self._walk_cursor = stop
+  if stop >= n then
+    self._walk_list = nil   -- cycle complete; accumulators stay readable
+    return true
+  end
+  return false
+end
+
+-- Synchronous full walk (host start / client fallback). One-time cost.
+function SupralandAdapter:_full_walk()
+  self:_walk_begin()
+  while self._walk_list do self:_walk_step(0x7fffffff) end
+  return self._walk_world, self._walk_dyn
+end
+
+-- World-only full scan (client index fallback / diagnostics).
+function SupralandAdapter:_scan()
+  return (self:_full_walk())
+end
+
+-- Commit a dynamics classification: refresh dyn_index + dyn_list, drop stale ids.
+function SupralandAdapter:_commit_dynamics(found)
+  local seen, list = {}, {}
+  for id, info in pairs(found) do
+    seen[id] = true
+    self.dyn_index[id] = info
+    list[#list + 1] = { id = id, type = info.cat.type }
+  end
+  for id in pairs(self.dyn_index) do
+    if not seen[id] then
+      self.dyn_index[id] = nil; self.dyn_puppeted[id] = nil; self.dyn_applied[id] = nil
+    end
+  end
+  self.dyn_list = list
+end
+
+-- ---- dynamic entities (host simulates; clients puppet) ----
+-- Returns the cached dynamic id list, kept fresh by the incremental walk (so the
+-- periodic call is cheap — no full-level walk). The first call, before any walk
+-- has run, does one synchronous full walk to seed it.
+function SupralandAdapter:enumerate_dynamics()
+  UE.on_game_thread(function()
+    if not self.dyn_list then
+      local _, dyn = self:_full_walk()
+      self:_commit_dynamics(dyn)
     end
   end)
-  return out
+  return self.dyn_list or {}
 end
 
 function SupralandAdapter:sample_dynamic(id)
@@ -375,7 +419,8 @@ end
 function SupralandAdapter:enumerate_world()
   local out = {}
   UE.on_game_thread(function()
-    local found = self:_scan()
+    -- One full walk seeds both the world index and the dynamic list at start.
+    local found, dyn = self:_full_walk()
     self.actor_index = found
     self.tracked = {}
     for id, info in pairs(found) do
@@ -383,6 +428,7 @@ function SupralandAdapter:enumerate_world()
       self.tracked[id] = { actor = info.actor, cat = info.cat, last_props = props }
       out[#out + 1] = { id = id, type = info.cat.type, props = props }
     end
+    self:_commit_dynamics(dyn)
     self.last_scan = self:now()
   end)
   Log.info("world scan:", #out, "syncable actors of", self._last_total_actors or 0, "total in level")
@@ -400,17 +446,26 @@ function SupralandAdapter:read_entity(id)
 end
 
 -- ---- client: apply replicated world state ----
+-- Client index rescans are throttled: a world snapshot can reference many ids
+-- that are not indexed yet, and a full walk per missing id would freeze the
+-- frame repeatedly. At most one walk per client_scan_interval; missing entities
+-- simply apply on a later snapshot / resync.
+function SupralandAdapter:_client_rescan()
+  local now = self:now()
+  if now - (self._last_client_scan or 0) < self.client_scan_interval then return end
+  self._last_client_scan = now
+  UE.on_game_thread(function() self.actor_index = self:_scan() end)
+end
+
 function SupralandAdapter:_ensure_index()
-  if next(self.actor_index) == nil then
-    UE.on_game_thread(function() self.actor_index = self:_scan() end)
-  end
+  if next(self.actor_index) == nil then self:_client_rescan() end
 end
 
 function SupralandAdapter:_find_actor(id)
   local info = self.actor_index[id]
   if info and UE.is_valid(info.actor) then return info end
-  -- Rescan once if missing (actor may have streamed in).
-  UE.on_game_thread(function() self.actor_index = self:_scan() end)
+  -- Throttled rescan if missing (actor may have streamed in).
+  self:_client_rescan()
   info = self.actor_index[id]
   if info and UE.is_valid(info.actor) then return info end
   return nil
@@ -526,11 +581,16 @@ function SupralandAdapter:poll_intents()
   local now = self:now()
 
   UE.on_game_thread(function()
-    -- Periodic rescan to pick up newly streamed/spawned syncable actors.
-    if now - self.last_scan >= self.rescan_interval then
+    -- Periodic rescan for newly streamed/spawned actors, done INCREMENTALLY:
+    -- start a walk every rescan_interval, then classify only scan_budget actors
+    -- per pump tick (world + dynamics together). A big level no longer freezes a
+    -- frame on a full walk; the cycle completes over a couple of seconds.
+    if not self._walk_list and now - self.last_scan >= self.rescan_interval then
       self.last_scan = now
-      local found = self:_scan()
-      for id, info in pairs(found) do
+      self:_walk_begin()
+    end
+    if self._walk_list and self:_walk_step(self.scan_budget) then
+      for id, info in pairs(self._walk_world) do
         self.actor_index[id] = info
         if not self.tracked[id] then
           local props = self:_read_props(info.actor, info.cat)
@@ -538,6 +598,7 @@ function SupralandAdapter:poll_intents()
           q[#q + 1] = { kind = "set_entity", id = id, type = info.cat.type, props = props }
         end
       end
+      self:_commit_dynamics(self._walk_dyn)
     end
 
     -- Detect changes / removals among tracked actors. Rate-limited (world_poll_hz)

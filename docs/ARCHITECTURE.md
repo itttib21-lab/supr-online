@@ -250,6 +250,30 @@ and redundant UE4 writes. v0.7.5 removes most of it:
   the pump runs at 20 Hz (`pump_interval_ms`, was 30 Hz) — the bridge interpolates
   remote motion, so it stays smooth. The local pawn lookup is cached briefly.
 
+**Eliminating periodic freezes: the incremental actor walk (v0.7.6).** Even with
+per-tick work bounded, a *periodic* freeze remained: every `rescan_interval` the
+host did a full-level walk (`_scan`) and `enumerate_dynamics` did another — each
+iterating every actor with `class_name` reflection in a single frame (hundreds of
+ms on a big level), and the two could coincide. v0.7.6 replaces both with one
+**incremental walk**:
+
+- `_walk_begin` takes one `FindAllOf` snapshot; `_walk_step(budget)` classifies
+  only `scan_budget` (120) actors per pump tick into world + dynamic accumulators.
+  A full level spreads over a couple of seconds of tiny slices instead of one
+  stalled frame. On completion the world index/tracked set and the dynamic list
+  are committed together.
+- `enumerate_dynamics` now returns the cached `dyn_list` the walk maintains (the
+  periodic call is cheap); only the very first call, before any walk, does one
+  synchronous full walk. Host start (`enumerate_world`) uses one full walk to seed
+  both channels at once.
+- **Client index rescans are throttled** (`client_scan_interval`, 2 s): a world
+  snapshot referencing many not-yet-indexed ids no longer triggers a full walk
+  per missing id — at most one walk per interval; stragglers apply on a later
+  snapshot / resync.
+
+If a machine still hitches during a walk, lower `scan_budget` (e.g.
+`so.set scan_budget 60`).
+
 ## In-game interface (`ui/`)
 
 The visible interface is split into a **pure view-model** and a **renderer**:

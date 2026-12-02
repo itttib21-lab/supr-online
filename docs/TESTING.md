@@ -7,9 +7,9 @@ LuaSocket toolchain is built into `.toolchain/` (git-ignored).
 
 ```bash
 make toolchain     # build Lua 5.4 + LuaSocket (Linux/macOS; needs gcc, make, curl)
-make test          # unit + loopback integration  (95 tests)
+make test          # unit + loopback integration  (97 tests)
 make test-tcp      # real TCP + companion bridge   (4 tests)
-make test-all      # everything                    (99 tests)
+make test-all      # everything                    (101 tests)
 make sim           # scripted 5-player co-op demo over real TCP
 ```
 
@@ -88,7 +88,9 @@ Or run directly:
   lines), skip-identical `Snapshot:write`, advance-only `ack`, `append_batch`,
   budgeted client dynamic apply, idle-pose write suppression for dynamics and
   avatars, the bridge's once-per-tick snapshot cache, and the integer JSON fast
-  path.
+  path. v0.7.6 adds: the incremental actor walk (budgeted per tick, classifies
+  world + dynamics, `enumerate_dynamics` then needs no full walk) and the
+  throttled client index rescan (no per-missing-id scan storm).
 
 ### `tests/run_tcp.lua` (real sockets + files)
 - `test_tcp.lua` — host + 3 clients + late joiner over **real TCP loopback**;
