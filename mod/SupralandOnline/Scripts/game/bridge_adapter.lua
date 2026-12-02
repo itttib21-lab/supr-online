@@ -96,6 +96,13 @@ function BridgeAdapter:start(role, ip, port)
   -- appear here on join. _join_spawned gates the client's one-time teleport.
   self.spawn_point = role == "host" and (self.config.spawn_point or (xf and xf.pos)) or nil
   self._join_spawned = false
+  -- Connection watchdog state (client): turn the silent "Connecting..." into
+  -- actionable feedback when the bridge is down or the host is unreachable.
+  self._join_done = false
+  self._join_t0 = nil
+  self._bridge_up_t0 = nil
+  self._warn_bridge = false
+  self._warn_host = false
   -- World scan + dynamic id list go to their own (rarely rewritten) snapshot;
   -- the bridge reads them once when it starts hosting. Written BEFORE control.
   self.up_world:write({ world_scan = scan, dyn_list = self.dyn_list, spawn_point = self.spawn_point })
@@ -308,6 +315,11 @@ function BridgeAdapter:pump()
       end
     end
   end
+  -- Connection watchdog: only while a join is still pending (cheap otherwise).
+  if self.role == "join" and self.active and not self._join_done then
+    local bst = self.bridge_status:read()
+    self:check_connection(os.time(), bst and bst.ts or nil)
+  end
   local _t4 = _clk()
   local total = _t4 - _t0
   if _perf > 0 and total >= _perf then
@@ -323,6 +335,34 @@ end
 -- Ask the host for a fresh full snapshot (heal any drift).
 function BridgeAdapter:request_resync()
   if self.active then self.up_events:append({ intent = { kind = "resync" } }) end
+end
+
+-- Connection watchdog (client). `now` and `bridge_ts` are wall-clock seconds
+-- (os.time() here; the bridge stamps bridge_status.ts with socket.gettime()).
+-- While a join has not completed (no WELCOME id yet), tell the user exactly what
+-- is wrong instead of leaving "Connecting..." on screen forever:
+--   * bridge process not running  -> launch the desktop shortcut;
+--   * bridge up but host unreachable -> check host F7 / IP / firewall.
+function BridgeAdapter:check_connection(now, bridge_ts)
+  if self.role ~= "join" or not self.active or self._join_done then return end
+  local st = self.status
+  if st and st.id then self._join_done = true; return end
+  self._join_t0 = self._join_t0 or now
+  local bridge_up = bridge_ts ~= nil and (now - bridge_ts) < 4
+  if not bridge_up then
+    if now - self._join_t0 >= 3 and not self._warn_bridge then
+      self._warn_bridge = true
+      Log.warn("join watchdog: bridge not running")
+      self.sup:notify("Bridge is NOT running. Launch the «Supraland Online (мост)» desktop shortcut and keep its window open — the game will then connect (or so.join again).")
+    end
+    return
+  end
+  self._bridge_up_t0 = self._bridge_up_t0 or now
+  if now - self._bridge_up_t0 >= 12 and not self._warn_host then
+    self._warn_host = true
+    Log.warn("join watchdog: host unreachable")
+    self.sup:notify("Can't reach the host. Check: the host pressed F7 and its bridge is running; the IP is the host's Radmin address (26.x.x.x); Windows firewall allows TCP 27015 (re-run the installer to add the rule).")
+  end
 end
 
 -- Host: pin a new join spawn point mid-session (so.setspawn). Rewrite up_world

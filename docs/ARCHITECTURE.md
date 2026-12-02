@@ -335,6 +335,23 @@ pump:
    teleport to the host's starting-house spawn. A deadline
    (`menu_enter_timeout`, 45 s) gives up with a manual-load hint.
 
+**Join connection watchdog (v0.7.11).** "Connecting..." used to stay on screen
+forever when the bridge process was not running or the host was unreachable —
+the mod had no feedback path for a failed join. `BridgeAdapter:check_connection`
+(now run from the pump while a join is pending) compares wall-clock time against
+the bridge's `bridge_status.ts` heartbeat and the WELCOME id:
+
+- no fresh heartbeat for ~3 s → notify "Bridge is NOT running — launch the
+  «Supraland Online (мост)» shortcut" (the bridge reads the persistent
+  `control.json` on startup, so launching it late still connects);
+- bridge up but no WELCOME for ~12 s → notify "Can't reach the host — check host
+  F7 / Radmin IP / firewall TCP 27015";
+- a WELCOME id latches `_join_done` so the watchdog never nags again.
+
+The installer also adds a Windows Firewall allow rule for TCP 27015 (elevated
+`allow_firewall.bat`, kept as a manual fallback) — the most common silent cause
+of a stuck join on the host's Radmin adapter. Covered by `test_join_watchdog.lua`.
+
 **Startup robustness (v0.7.10).** The persisted `spawn_point.json` is read
 inside a `pcall` with the `util.json` module properly required, and empty or
 corrupt files are ignored — a bad spawn file can never abort `main.lua` at load

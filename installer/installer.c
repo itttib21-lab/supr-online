@@ -398,6 +398,33 @@ static void make_shortcut(const char *mods_dir) {
     logf("Ярлык моста создан на рабочем столе.");
 }
 
+/* Allow co-op traffic through Windows Firewall (TCP 27015). Without this the
+ * host's bridge is often blocked on the Radmin adapter (Public profile) and
+ * friends get stuck at "Connecting...". Writes a helper bat into the mod folder
+ * and runs it elevated (one UAC prompt); the bat stays as a manual fallback
+ * (right-click -> Run as administrator). Non-fatal if elevation is declined. */
+static void add_firewall_rule(const char *mod_dir) {
+    char bat[SN_MAXPATH]; sn_join(bat, sizeof(bat), mod_dir, "allow_firewall.bat");
+    const char *content =
+        "@echo off\r\n"
+        "netsh advfirewall firewall delete rule name=\"Supraland Online\" >nul 2>&1\r\n"
+        "netsh advfirewall firewall add rule name=\"Supraland Online\" dir=in action=allow protocol=TCP localport=27015\r\n"
+        "netsh advfirewall firewall add rule name=\"Supraland Online\" dir=out action=allow protocol=TCP localport=27015\r\n";
+    sn_write_text(bat, content);
+    char esc[SN_MAXPATH * 2], cmd[SN_MAXPATH * 4 + 256];
+    ps_escape(bat, esc, sizeof(esc));
+    snprintf(cmd, sizeof(cmd),
+        "try { Start-Process -FilePath '%s' -Verb RunAs -WindowStyle Hidden -Wait -ErrorAction Stop } catch { exit 1 }",
+        esc);
+    int rc = run_ps(cmd);
+    if (rc == 0) {
+        logf("Правило брандмауэра для TCP 27015 добавлено (Supraland Online).");
+    } else {
+        logf("Не удалось добавить правило брандмауэра автоматически.");
+        logf("Запустите вручную: %s (правой кнопкой -> Запуск от имени администратора).", bat);
+    }
+}
+
 /* Recursively remove a directory tree (used to clean an old mod version).
  * Uses PowerShell Remove-Item -Force, consistent with the other tree ops here.
  * Returns the PowerShell exit code (0 on success). */
@@ -469,6 +496,7 @@ static DWORD WINAPI install_thread(LPVOID param) {
     enable_mod(mods_dir);
     configure_ini(g_win64);
     make_shortcut(mods_dir);
+    add_firewall_rule(mod_dir);
 
     logf("");
     logf("=== Готово! ===");

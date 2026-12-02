@@ -24,6 +24,7 @@ require("test_actor_enum")
 require("test_perf")
 require("test_auto_join")
 require("test_spawn_file")
+require("test_join_watchdog")
 
 print("== unit + loopback integration tests ==")
 local ok = H.run()
