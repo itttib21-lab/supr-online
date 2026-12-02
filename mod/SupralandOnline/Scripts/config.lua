@@ -79,6 +79,18 @@ return {
   join_teleport = true,
   spawn_point = nil,
 
+  -- Joining from the MAIN MENU (v0.7.9). so.join / F8 while still in the menu
+  -- opens the world map automatically, waits for the player pawn, then joins
+  -- and teleports to the host's start point. No need to load a save first.
+  auto_enter_world = true,
+  -- The base game's world map is "Map" (/Game/FirstPersonBP/Maps/Map).
+  -- Crash DLC: set game_map = "Crash". Six Inches Under: "DLC2_Complete".
+  game_map = nil,             -- explicit map name; overrides the candidate list
+  game_maps = { "Map" },      -- candidates tried in order when game_map is nil
+  menu_level_pattern = "menu|splash|title|frontend|start", -- what counts as "in menu"
+  menu_enter_timeout = 45,    -- seconds to wait for the world before giving up
+  menu_enter_retry = 6,       -- seconds between map-open attempts
+
   -- Keybinds (UE4SS Key names). Modifiers optional.
   keybinds = {
     menu   = "F6",   -- toggle the visible in-game interface panel

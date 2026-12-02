@@ -301,6 +301,42 @@ function UE.console(cmd)
   end
 end
 
+-- Current level name (lowercased, PIE prefix stripped) or nil. Works in the
+-- main menu too (the menu has its own PlayerController as world context).
+function UE.level_name()
+  local gs = UE.gameplay_statics()
+  local ctx = UE.player_controller() or UE.player_pawn()
+  if not gs or not ctx then return nil end
+  local ok, name = pcall(function() return gs:GetCurrentLevelName(ctx, true) end)
+  if not ok or name == nil then return nil end
+  if type(name) ~= "string" then
+    local ok2, s = pcall(function() return name:ToString() end)
+    if ok2 and type(s) == "string" then name = s else return nil end
+  end
+  name = name:gsub("^UEDPIE_%d+_", "")
+  return name:lower()
+end
+
+-- Open a level by short name via the console 'open' command (works from the
+-- main menu; a wrong name just fails the travel and keeps the current level).
+-- Falls back to GameplayStatics:OpenLevel. Game thread only.
+function UE.open_level(map)
+  if not map or map == "" then return false end
+  local ctx = UE.player_controller() or UE.player_pawn()
+  if not ctx then return false end
+  local ks = UE.kismet_system()
+  if ks then
+    local ok = pcall(function() ks:ExecuteConsoleCommand(ctx, "open " .. map, nil) end)
+    if ok then return true end
+  end
+  local gs = UE.gameplay_statics()
+  if gs then
+    local ok = pcall(function() gs:OpenLevel(ctx, map, true, "") end)
+    return ok and true or false
+  end
+  return false
+end
+
 -- Read a property defensively; returns nil if absent/unreadable.
 function UE.read_prop(obj, name)
   local ok, v = pcall(function() return obj[name] end)

@@ -37,6 +37,7 @@ _G.__SupralandOnlineToken = TOKEN
 
 local UE = require("game.ue")
 local BridgeAdapter = require("game.bridge_adapter")
+local AutoJoin = require("game.auto_join")
 local Menu = require("ui.menu")
 local Overlay = require("ui.overlay")
 local NameEntry = require("ui.name_entry")
@@ -75,6 +76,7 @@ end
 
 -- ---- controller (console commands + keybinds) ----
 local controller = { config = config, bridge_alive = bridge_alive, in_game = in_game }
+local autojoin  -- menu -> world auto-enter for join requests (created below)
 
 -- Structured session snapshot for the visible interface (nil when offline).
 function controller.get_session()
@@ -111,9 +113,11 @@ function controller.host(port)
   Log.info(msg); M.bridge.sup:notify(msg)
 end
 
-function controller.join(ip, port)
-  if not require_ready() then return end
-  if not ip or ip == "" then Log.warn("usage: so.join <ip> [port]") return end
+local function do_join(ip, port)
+  if not bridge_alive() then
+    Log.warn("Bridge not running. Start it with run_bridge.bat (see docs/INSTALL.md).")
+    Log.warn("Attempting to continue anyway — start the bridge if nothing happens.")
+  end
   stop_session()
   ensure_ipc_dir()
   port = port or config.host_port
@@ -123,10 +127,40 @@ function controller.join(ip, port)
   M.bridge.sup:notify("Connecting to " .. ip .. ":" .. port .. " ...")
 end
 
+function controller.join(ip, port)
+  if not UE.available() then Log.warn("UE4SS not available") return end
+  if not ip or ip == "" then Log.warn("usage: so.join <ip> [port]") return end
+  if not in_game() then
+    -- In the main menu: remember the request, open the world map, and join
+    -- automatically once the pawn exists (then teleport to the host's start).
+    if autojoin and autojoin:request(ip, port) then return end
+    Log.warn("Load into the game world first.")
+    return
+  end
+  do_join(ip, port)
+end
+
 function controller.leave()
+  if autojoin then autojoin:cancel() end
   stop_session()
   Log.info("Left the session.")
 end
+
+-- Menu -> world auto-enter. Runs inside the game-thread pump; the join
+-- callback re-enters controller.join once the world (pawn) is ready.
+autojoin = AutoJoin.new({
+  config = config,
+  in_game = in_game,
+  level_name = function() return UE.level_name() end,
+  open_level = function(map) return UE.open_level(map) end,
+  join = function(ip, port) controller.join(ip, port) end,
+  notify = function(text) Log.info("[auto-join] " .. text) end,
+  now = function()
+    local ok, s = pcall(require, "socket")
+    if ok and s.gettime then return s.gettime() end
+    return os.clock()
+  end,
+})
 
 function controller.status()
   if not M.bridge then
@@ -300,6 +334,10 @@ if _G.LoopAsync then
     if pending then return false end
     pending = true
     UE.post(function()
+      if autojoin and autojoin:is_pending() then
+        local ok, err = pcall(function() autojoin:update() end)
+        if not ok then Log.error("auto-join error:", err) end
+      end
       if M.bridge and M.bridge.active then
         local ok, err = pcall(function() M.bridge:pump() end)
         if not ok then Log.error("pump error:", err) end
@@ -335,14 +373,16 @@ if _G.LoopAsync and (config.auto_host or config.auto_join) then
     if fired then return true end
     UE.post(function()
       if fired then return end
-      if in_game() and bridge_alive() then
+      if not bridge_alive() then return end
+      if config.auto_host then
+        -- Hosting still requires a loaded save (the host's world is authoritative).
+        if in_game() then fired = true; controller.host() end
+      elseif config.auto_join then
+        -- Joining works from the menu too: controller.join routes through the
+        -- auto-enter state machine when the world is not loaded yet.
         fired = true
-        if config.auto_host then
-          controller.host()
-        elseif config.auto_join then
-          local ip, port = config.auto_join:match("^([^:]+):?(%d*)$")
-          controller.join(ip, tonumber(port) or config.host_port)
-        end
+        local ip, port = config.auto_join:match("^([^:]+):?(%d*)$")
+        controller.join(ip, tonumber(port) or config.host_port)
       end
     end)
     return false

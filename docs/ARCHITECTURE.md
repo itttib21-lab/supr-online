@@ -314,6 +314,32 @@ host publishes a **spawn point** and joiners are teleported there once:
   keyframes never yank the player again. `join_teleport=false` opts out;
   `so.spawn` teleports on demand. All UE calls stay on the game thread.
 
+**Join from the main menu (v0.7.9).** `so.join` / F8 used to require a loaded
+save ("Load into the game world first"). Now a join request made in the menu is
+handled by `game/auto_join.lua`, a pure state machine driven by the game-thread
+pump:
+
+1. **Request.** Not in-world → the ip/port is remembered and the user sees
+   `[auto-join]` progress lines. `auto_enter_world=false` restores the old warn.
+2. **Open the map.** Only from a *menu-like* level (`GetCurrentLevelName`
+   matches `menu_level_pattern`, default `menu|splash|title|frontend|start`).
+   The base game's world map is **`Map`** (`/Game/FirstPersonBP/Maps/Map`,
+   confirmed from the game's pak data); `game_map` overrides it (Crash DLC:
+   `Crash`, SIU: `DLC2_Complete`), `game_maps` is the candidate list. The open
+   goes through `ExecuteConsoleCommand("open <map>")` with the menu's
+   PlayerController as context — a wrong name fails the travel harmlessly.
+   A non-menu level without a pawn is treated as *loading* and never re-opened
+   (protects respawns / level travel in-game).
+3. **Join.** Once the local pawn exists, the machine calls `controller.join`
+   exactly once — the normal bridge start, WELCOME, snapshot, and the v0.7.8
+   teleport to the host's starting-house spawn. A deadline
+   (`menu_enter_timeout`, 45 s) gives up with a manual-load hint.
+
+The client's own save is irrelevant on this path: the host's snapshot brings
+the world and pooled progression, and the spawn teleport places the player.
+The startup `auto_join` config now also fires from the menu through the same
+machine; `auto_host` still requires a loaded save (host world is authoritative).
+
 ## In-game interface (`ui/`)
 
 The visible interface is split into a **pure view-model** and a **renderer**:

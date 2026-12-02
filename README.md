@@ -37,6 +37,9 @@ Supraland — одиночная игра на Unreal Engine 4.26 без вст�
 - **Старт вместе (v0.7.8).** Подключившийся игрок автоматически появляется в
   точке старта хоста (начальный дом). Хост может закрепить точное место командой
   `so.setspawn` (сохраняется навсегда); `so.spawn` — телепорт по требованию.
+- **Подключение из главного меню (v0.7.9).** Другу не нужно загружать сохранение:
+  `so.join` / F8 прямо из меню сам открывает карту мира, ждёт загрузки и входит
+  в игру к хосту (мир и прогресс приходят от хоста).
 - **Точная синхронизация (v0.4.0).** Синхронизация часов хоста (NTP-подобная) —
   плавная интерполяция даже когда часы машин расходятся; адаптивный буфер под
   джиттер сети; авто-замер пинга/джиттера; отсечение неизменившихся позиций
@@ -53,7 +56,7 @@ Radmin VPN. Мод внутри игры читает/пишет объекты 
 мостом через локальный файловый «почтовый ящик». **Ничего компилировать не нужно**
 (готовый рантайм моста собирается скриптом или берётся из Releases).
 
-Сетевое ядро синхронизации **полностью покрыто тестами** (105 тестов, включая
+Сетевое ядро синхронизации **полностью покрыто тестами** (115 тестов, включая
 реальный TCP, снимок мира из 2000 объектов и сходимость 5 игроков). См.
 [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md) — что проверено, а что требует
 калибровки под вашу версию игры.
@@ -129,6 +132,9 @@ and no anti-cheat. This mod adds host-and-friends co-op:
 - **Join at the start (v0.7.8).** Joining players are teleported to the host's
   spawn point (the starting house). The host pins the exact spot with
   `so.setspawn` (persisted); `so.spawn` teleports on demand.
+- **Join from the main menu (v0.7.9).** Friends don't need to load a save:
+  `so.join` / F8 from the menu opens the world map itself, waits for the
+  character, and joins the host (world + progression come from the host).
 - **Precision sync (v0.4.0).** Host-reference clock sync (NTP-like) keeps
   interpolation smooth even when machines' wall clocks differ; an adaptive buffer
   absorbs network jitter; automatic ping/jitter measurement; unchanged-pose
@@ -151,7 +157,7 @@ The in-game mod reads/writes UE4 actors and exchanges state with the bridge over
 local file mailbox. **No C++ compilation is required** (the bridge runtime is
 built by a script or downloaded from Releases).
 
-The sync core is **fully tested** (105 tests, including real TCP, a 2000-object
+The sync core is **fully tested** (115 tests, including real TCP, a 2000-object
 world snapshot, and 5-player convergence). See [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md)
 for what is verified vs. what needs per-version calibration.
 
@@ -215,9 +221,9 @@ docs/                     setup, architecture, protocol, limitations
 
 ```bash
 make toolchain     # build local Lua 5.4 + LuaSocket (Linux/macOS)
-make test          # unit + loopback integration (100 tests)
+make test          # unit + loopback integration (110 tests)
 make test-tcp      # real TCP + companion bridge integration (5 tests)
-make test-all      # everything (105 tests)
+make test-all      # everything (115 tests)
 make sim           # headless 5-player co-op demo over real TCP
 make package       # build a release zip
 ```

@@ -7,9 +7,9 @@ LuaSocket toolchain is built into `.toolchain/` (git-ignored).
 
 ```bash
 make toolchain     # build Lua 5.4 + LuaSocket (Linux/macOS; needs gcc, make, curl)
-make test          # unit + loopback integration  (100 tests)
+make test          # unit + loopback integration  (110 tests)
 make test-tcp      # real TCP + companion bridge   (5 tests)
-make test-all      # everything                    (105 tests)
+make test-all      # everything                    (115 tests)
 make sim           # scripted 5-player co-op demo over real TCP
 ```
 
@@ -96,7 +96,15 @@ Or run directly:
   spawn point rides snapshots host -> client (`test_fullsync`), and the
   end-to-end bridge test teleports a joining client exactly once, honours
   `join_teleport=false`, never moves the host, and relays a mid-session
-  `so.setspawn` update without re-teleporting (`test_bridge`).
+  `so.setspawn` update without re-teleporting (`test_bridge`). v0.7.9 adds
+  `test_auto_join.lua` (10 tests): the menu -> world state machine opens the
+  right map, waits out the retry delay, joins exactly once when the pawn
+  appears, never re-opens a loading game level, honours `game_map` /
+  `auto_enter_world=false`, replaces/cancels pending requests, and times out
+  with a manual-load hint.
+- `test_auto_join.lua` — the v0.7.9 join-from-menu state machine (see above):
+  menu detection, map candidates + retry pacing, exactly-once join, loading
+  protection, opt-out, request replacement/cancel, and the give-up deadline.
 
 ### `tests/run_tcp.lua` (real sockets + files)
 - `test_tcp.lua` — host + 3 clients + late joiner over **real TCP loopback**;
