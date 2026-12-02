@@ -2,7 +2,8 @@
 -- this adapter feeds it game state received from the UE4SS mod over the file
 -- mailbox, and sends back apply-commands + high-rate state for the mod to render.
 --
---   up_state  (mod->bridge snapshot): transform, world_scan, progression_seed
+--   up_state  (mod->bridge snapshot): transform, vitals, dynamics, prog seed
+--   up_world  (mod->bridge snapshot): world_scan (written on scan, read once)
 --   up_events (mod->bridge mailbox):  intents (world/progression changes)
 --   down_cmds (bridge->mod mailbox):  apply_entity / remove_entity / event / notify
 --   down_state(bridge->mod snapshot): avatars, progression, status (latest-wins)
@@ -21,6 +22,7 @@ end
 function FileIpcAdapter:ctor(dir)
   self.dir = dir
   self.up_state = IPC.snapshot(dir .. "/up_state.json")
+  self.up_world = IPC.snapshot(dir .. "/up_world.json")
   self.up_events = IPC.mailbox(dir .. "/up_events.jsonl")
   self.down_cmds = IPC.mailbox(dir .. "/down_cmds.jsonl")
   self.down_state = IPC.snapshot(dir .. "/down_state.json")
@@ -45,7 +47,8 @@ function FileIpcAdapter:sample_local_transform()
 end
 
 function FileIpcAdapter:enumerate_world()
-  local s = self.up_state:read()
+  -- The world scan lives in its own snapshot (written on scan, not per tick).
+  local s = self.up_world:read()
   if s and s.world_scan then return s.world_scan end
   return {}
 end

@@ -31,6 +31,10 @@ end
 
 function BridgeAdapter:_open()
   self.up_state = IPC.snapshot(self.dir .. "/up_state.json")
+  -- The world scan is large and only changes on (re)scan, so it lives in its
+  -- own snapshot written rarely — the per-tick up_state stays small. This keeps
+  -- the game-thread pump cheap (it runs on the game thread; see game/ue.lua).
+  self.up_world = IPC.snapshot(self.dir .. "/up_world.json")
   self.up_events = IPC.mailbox(self.dir .. "/up_events.jsonl")
   self.down_cmds = IPC.mailbox(self.dir .. "/down_cmds.jsonl")
   self.down_state = IPC.snapshot(self.dir .. "/down_state.json")
@@ -39,7 +43,7 @@ function BridgeAdapter:_open()
 end
 
 function BridgeAdapter:_reset_files()
-  for _, f in ipairs({ "up_state.json", "up_events.jsonl", "up_events.jsonl.ack",
+  for _, f in ipairs({ "up_state.json", "up_world.json", "up_events.jsonl", "up_events.jsonl.ack",
     "down_cmds.jsonl", "down_cmds.jsonl.ack", "down_state.json", "control.json" }) do
     remove(self.dir .. "/" .. f)
   end
@@ -58,9 +62,11 @@ function BridgeAdapter:start(role, ip, port)
   self.last_scan = scan
   self.prog_seed = self.sup:read_progression()
   if role == "host" then self.dyn_list = self.sup:enumerate_dynamics() end
+  -- World scan goes to its own (rarely rewritten) snapshot; the bridge reads it
+  -- once when it starts hosting. Written BEFORE control.json so it is ready.
+  self.up_world:write({ world_scan = scan })
   self.up_state:write({
     transform = self.sup:sample_local_transform(),
-    world_scan = scan,
     progression_seed = self.prog_seed,
     vitals = self.sup:sample_local_vitals(),
     dyn_list = self.dyn_list,
@@ -102,9 +108,11 @@ function BridgeAdapter:pump()
   local now = self.sup:now()
 
   -- 1) Push local state up to the bridge (transform, vitals, host dynamics).
+  -- The pump runs as a game-thread action, so every sup read below executes
+  -- inline (synchronously) — no queuing, no waiting. world_scan lives in
+  -- up_world.json (written on scan), so this per-tick snapshot stays small.
   local up = {
     transform = self.sup:sample_local_transform(),
-    world_scan = self.last_scan,
     progression_seed = self.prog_seed,
     vitals = self.sup:sample_local_vitals(),
     ready = true,
@@ -114,16 +122,11 @@ function BridgeAdapter:pump()
       self.last_dyn_scan = now
       self.dyn_list = self.sup:enumerate_dynamics()
     end
-    -- Sample every dynamic in ONE game-thread round-trip: the per-entity
-    -- sample_dynamic calls nest inside this action and run inline, instead of
-    -- each queuing (and busy-waiting for) its own ProcessEvent.
     local dyn = {}
-    UE.on_game_thread(function()
-      for _, d in ipairs(self.dyn_list or {}) do
-        local s = self.sup:sample_dynamic(d.id)
-        if s then dyn[d.id] = { pos = s.pos, rot = s.rot, vel = s.vel, type = d.type } end
-      end
-    end)
+    for _, d in ipairs(self.dyn_list or {}) do
+      local s = self.sup:sample_dynamic(d.id)
+      if s then dyn[d.id] = { pos = s.pos, rot = s.rot, vel = s.vel, type = d.type } end
+    end
     up.dyn_list = self.dyn_list
     up.dynamics = dyn
   end

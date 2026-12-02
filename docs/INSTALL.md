@@ -134,7 +134,8 @@ class/property names vary. See [CALIBRATION.md](CALIBRATION.md):
 
 | Symptom | Fix |
 |---|---|
-| **Fatal error / crash when pressing F7 (or F8)** | Update to **0.7.1+** (re-run the installer). In 0.7.0 and earlier, host/join ran directly inside UE4SS's worker-thread keybind callback and touched UE off the game thread, which could crash the game. 0.7.1 marshals all UE work to the game thread. |
+| **Fatal error / crash when pressing F7 (or F8)** | Update to **0.7.2+** (re-run the installer). In 0.7.0–0.7.1 the mod ran Lua on UE4SS's worker/async thread at the same time as the game thread, racing the shared Lua state and crashing the game. 0.7.2 runs all mod logic on the game thread only. |
+| `world scan: 0 syncable actors` | Load a save (be in-world, not in the menu) and press F7 again. If still 0, run `so.dumpactors` and share the class list — the bindings need calibration for your game version (see `CALIBRATION.md`). |
 | `so.host` says "Bridge not running" | Start `run_bridge.bat`; keep it open. |
 | Bridge: "LuaSocket not found" | Build/download the runtime (step 2). |
 | Friend can't connect | Same Radmin network? Correct `26.x.x.x` IP? Allow the bridge through Windows Firewall (see RADMIN_SETUP). |

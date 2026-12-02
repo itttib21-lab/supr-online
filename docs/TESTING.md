@@ -7,9 +7,9 @@ LuaSocket toolchain is built into `.toolchain/` (git-ignored).
 
 ```bash
 make toolchain     # build Lua 5.4 + LuaSocket (Linux/macOS; needs gcc, make, curl)
-make test          # unit + loopback integration  (77 tests)
+make test          # unit + loopback integration  (78 tests)
 make test-tcp      # real TCP + companion bridge   (4 tests)
-make test-all      # everything                    (81 tests)
+make test-all      # everything                    (82 tests)
 make sim           # scripted 5-player co-op demo over real TCP
 ```
 
@@ -65,12 +65,13 @@ Or run directly:
   pooled secret discoveries via the progression grow-only set (idempotent
   merge), and client-side `apply_event` dispatch to a calibrated handler plus a
   safe default notification path.
-- `test_threading.lua` — game-thread marshaling (v0.7.1, the F7 "fatal error"
-  fix): `UE.on_game_thread` waits for a result and runs inline when nested,
-  times out safely if the game thread stalls; `UE.post` is fire-and-forget and
-  swallows errors; `UE.defer` hops to the async thread via `ExecuteWithDelay`
-  (inline when headless); and `menu.lua` keybinds / console commands **defer**
-  the work instead of touching UE on the caller's thread.
+- `test_threading.lua` — game-thread marshaling (v0.7.2, the F7 "fatal error"
+  fix): `UE.on_game_thread` / `UE.post` run **inline** inside one of our game
+  actions (nested calls don't re-queue) and **defer without blocking** outside
+  one (no busy-wait that would race the game thread); `UE.post` swallows errors;
+  `UE.defer` posts entry-point work to the game thread (inline when headless);
+  and `menu.lua` keybinds / console commands **defer** the work instead of
+  touching UE on the caller's thread.
 
 ### `tests/run_tcp.lua` (real sockets + files)
 - `test_tcp.lua` — host + 3 clients + late joiner over **real TCP loopback**;

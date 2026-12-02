@@ -27,26 +27,29 @@ function UE.is_valid(o)
 end
 
 -- ---- game-thread marshaling (UE4SS 3.0.1 semantics) ----
--- UE4SS facts that shape this code (verified against v3.0.1 sources):
---   * RegisterKeyBind callbacks run on UE4SS's WORKER thread, console command
---     handlers on the GAME thread, LoopAsync/ExecuteWithDelay callbacks on the
---     ASYNC thread. Calling UFunctions directly from the worker/async thread
---     can crash the game ("Fatal error!") — every UE touch must be marshaled.
---   * ExecuteInGameThread is ASYNCHRONOUS: it queues the closure and returns
---     immediately; the closure runs inside the next ProcessEvent on the game
---     thread (one queued action per ProcessEvent).
---   * Waiting for a queued action is only safe from the ASYNC thread. The
---     worker thread holds the action mutex while a keybind callback runs, and
---     the game thread obviously cannot wait for itself — so keybind/console
---     entry points must first hop to the async thread via UE.defer below.
-
-UE.game_thread_timeout = 1.0   -- seconds; a stalled game thread skips the read
-UE._clock = os.clock           -- injectable for tests
+-- UE4SS facts that shape this code (verified against the v3.0.1 sources):
+--   * RegisterKeyBind callbacks run on UE4SS's WORKER thread, console handlers
+--     on the GAME thread, LoopAsync/ExecuteWithDelay callbacks on the ASYNC
+--     thread. All of these coroutines share ONE global Lua state, and UE4SS
+--     does NOT serialize Lua execution between the async and game threads.
+--   * ExecuteInGameThread is ASYNCHRONOUS: it queues a closure that runs inside
+--     the next ProcessEvent on the game thread.
+--
+-- Consequence: running Lua on the async thread *at the same time* as the game
+-- thread races the shared Lua state (GC / string table) and crashes the game
+-- ("Fatal error!"). A busy-wait on the async thread is therefore forbidden —
+-- it keeps the async VM spinning while the game thread also runs Lua.
+--
+-- The safe model used here: ALL mod logic (UE reads/writes, the pump, file I/O)
+-- runs on the GAME thread inside ExecuteInGameThread actions. The async thread
+-- (LoopAsync) is only a timer that posts work to the game thread and does
+-- almost no Lua itself. Keybind/console entry points likewise just post.
+--
+-- Nested calls inside one of our actions run INLINE (detected by Lua coroutine
+-- identity), so a whole pump tick executes synchronously on the game thread
+-- with no queuing, no waiting and no races.
 
 -- The Lua coroutine currently executing one of OUR game-thread actions.
--- Hook states are lua_newthread coroutines of the main state, so identity
--- comparison reliably detects nested calls (which must run inline: queuing
--- from inside an action would deadlock, only one action runs per ProcessEvent).
 local action_co = nil
 
 local function run_action(fn)
@@ -61,10 +64,12 @@ function UE.in_game_action()
   return action_co ~= nil and coroutine.running() == action_co
 end
 
--- Fire-and-forget: queue fn on the game thread, never wait. Use for writes
--- and UI where no return value is needed (spawn/apply/notify/overlay).
+-- Run fn on the game thread. Inline if we are already inside one of our
+-- actions (or headless); otherwise queue it (fire-and-forget) and return.
+-- Used for writes / UI / the pump body where no synchronous result is needed.
 function UE.post(fn)
   if not UE.available() then return pcall(fn) end
+  if UE.in_game_action() then return pcall(fn) end
   ExecuteInGameThread(function()
     local ok, err = run_action(fn)
     if not ok then Log.error("game-thread action error:", err) end
@@ -72,44 +77,28 @@ function UE.post(fn)
   return true
 end
 
--- Run fn on the game thread and WAIT for its result. Returns ok, result.
--- Safe from the async thread (LoopAsync / ExecuteWithDelay) and inline when
--- already inside one of our game-thread actions. On timeout returns
--- false, "timeout" so callers can fall back instead of hanging.
+-- Run fn on the game thread and return ok, result. Inside one of our actions
+-- (the normal case: the pump / host start run as actions) this is INLINE and
+-- synchronous. If somehow called outside an action it queues fire-and-forget
+-- and returns false,"deferred" — callers then fall back instead of blocking.
+-- With a synchronous executor (unit tests) the result is available immediately.
 function UE.on_game_thread(fn)
   if not UE.available() then return pcall(fn) end
   if UE.in_game_action() then return pcall(fn) end
-  local done = false
   local ok, res
   ExecuteInGameThread(function()
     ok, res = run_action(fn)
-    done = true
   end)
-  local start = UE._clock()
-  while not done do
-    if UE._clock() - start >= UE.game_thread_timeout then
-      Log.warn("game thread busy; action skipped (timeout)")
-      return false, "timeout"
-    end
-  end
+  if ok == nil then return false, "deferred" end
   return ok, res
 end
 
--- Hop to UE4SS's async thread before doing any real work. Keybind callbacks
--- (worker thread) and console handlers (game thread) MUST go through this:
--- it releases the input hook / console frame immediately and serializes the
--- work with the LoopAsync pump, where blocking on_game_thread waits are safe.
+-- Entry-point hop: keybind (worker thread) / console (game thread) callbacks
+-- call this to run the real work as a game-thread action. It only queues, so
+-- the calling thread is released immediately and never runs mod logic itself.
 -- Headless (tests / plain Lua): run inline.
 function UE.defer(fn)
-  if _G.ExecuteWithDelay then
-    ExecuteWithDelay(1, function()
-      local ok, err = pcall(fn)
-      if not ok then Log.error("deferred action error:", err) end
-    end)
-  else
-    local ok, err = pcall(fn)
-    if not ok then Log.error("deferred action error:", err) end
-  end
+  return UE.post(fn)
 end
 
 function UE.player_controller()

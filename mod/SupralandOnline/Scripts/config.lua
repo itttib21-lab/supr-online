@@ -37,7 +37,8 @@ return {
   show_nametags = true,    -- floating nickname above each remote player
   nametag_height = 90,     -- cm above the avatar root (above the head)
   nametag_size = 24,       -- world text size of the nickname
-  rescan_interval = 3.0,   -- seconds between scans for newly streamed actors
+  rescan_interval = 8.0,   -- seconds between scans for newly streamed actors
+                           -- (the scan runs on the game thread; keep it infrequent)
 
   -- Reliability.
   resync_interval = 30,    -- host sends a full keyframe snapshot every N seconds (0=off)

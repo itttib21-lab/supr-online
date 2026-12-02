@@ -37,7 +37,7 @@ between what is verified and what depends on the live game.
   still converge); **intent hardening** (malformed intents rejected, valid ones
   apply; per-peer token-bucket throttles a flood).
 
-Run them: `make test-all` (81 tests). Demo: `make sim`.
+Run them: `make test-all` (82 tests). Demo: `make sim`.
 
 ## What requires the live game (cannot be tested in this repo)
 

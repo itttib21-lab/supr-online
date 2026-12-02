@@ -221,6 +221,7 @@ end
 
 function SupralandAdapter:_scan()
   local actors = UE.all_actors()
+  self._last_total_actors = #actors   -- diagnostic: total actors in the level
   local found = {}
   for _, actor in ipairs(actors) do
     local cname = UE.class_name(actor)
@@ -341,7 +342,11 @@ function SupralandAdapter:enumerate_world()
     end
     self.last_scan = self:now()
   end)
-  Log.info("world scan:", #out, "syncable actors")
+  Log.info("world scan:", #out, "syncable actors of", self._last_total_actors or 0, "total in level")
+  if #out == 0 then
+    Log.warn("No syncable actors matched. Load a save (be in-world), then run 'so.dumpactors'")
+    Log.warn("to list real class names and calibrate game/bindings.lua (see docs/CALIBRATION.md).")
+  end
   return out
 end
 

@@ -245,18 +245,29 @@ else
   Log.warn("Not running inside UE4SS; mod idle (expected in tests).")
 end
 
--- ---- main pump loop (off game thread; adapter marshals UE4 touches) ----
+-- ---- main pump loop ----
+-- The async LoopAsync thread is ONLY a timer: it posts the whole pump to the
+-- game thread and does almost no Lua itself. All mod logic (UE reads/writes +
+-- file I/O) then runs on the game thread, serialized with the engine, so the
+-- async and game threads never execute Lua concurrently (which crashes UE4SS).
+-- `pending` prevents queuing a new tick before the previous one finished.
 if _G.LoopAsync then
-  LoopAsync(16, function()
+  local pending = false
+  LoopAsync(33, function()
     if _G.__SupralandOnlineToken ~= TOKEN then return true end
-    if M.bridge and M.bridge.active then
-      local ok, err = pcall(function() M.bridge:pump() end)
-      if not ok then Log.error("pump error:", err) end
-    end
-    if overlay then
-      local ok, err = pcall(function() overlay:refresh() end)
-      if not ok then Log.error("overlay refresh error:", err) end
-    end
+    if pending then return false end
+    pending = true
+    UE.post(function()
+      if M.bridge and M.bridge.active then
+        local ok, err = pcall(function() M.bridge:pump() end)
+        if not ok then Log.error("pump error:", err) end
+      end
+      if overlay then
+        local ok, err = pcall(function() overlay:refresh() end)
+        if not ok then Log.error("overlay refresh error:", err) end
+      end
+      pending = false
+    end)
     return false
   end)
 end
@@ -267,8 +278,10 @@ if overlay and config.ui and config.ui.show_on_start and _G.LoopAsync then
   LoopAsync(1000, function()
     if _G.__SupralandOnlineToken ~= TOKEN then return true end
     if shown then return true end
-    if in_game() then shown = true; overlay:show(); return true end
-    return false
+    UE.post(function()
+      if not shown and in_game() then shown = true; overlay:show() end
+    end)
+    return shown
   end)
 end
 
@@ -278,16 +291,18 @@ if _G.LoopAsync and (config.auto_host or config.auto_join) then
   LoopAsync(1000, function()
     if _G.__SupralandOnlineToken ~= TOKEN then return true end
     if fired then return true end
-    if in_game() and bridge_alive() then
-      fired = true
-      if config.auto_host then
-        controller.host()
-      elseif config.auto_join then
-        local ip, port = config.auto_join:match("^([^:]+):?(%d*)$")
-        controller.join(ip, tonumber(port) or config.host_port)
+    UE.post(function()
+      if fired then return end
+      if in_game() and bridge_alive() then
+        fired = true
+        if config.auto_host then
+          controller.host()
+        elseif config.auto_join then
+          local ip, port = config.auto_join:match("^([^:]+):?(%d*)$")
+          controller.join(ip, tonumber(port) or config.host_port)
+        end
       end
-      return true
-    end
+    end)
     return false
   end)
 end

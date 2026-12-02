@@ -132,35 +132,51 @@ same map, which makes them natural network IDs.
 
 ## Threading
 
-UE4SS 3.0.1 has **three** relevant threads, and code must respect which one it
-runs on (verified against the v3.0.1 sources):
+UE4SS 3.0.1 has **three** relevant threads (verified against the v3.0.1 sources):
 
 - **Game thread** — the only thread that may touch UE4 objects / call UFunctions.
 - **Worker thread** — fires `RegisterKeyBind` callbacks *while holding the action
-  mutex*. Calling UE here, or waiting on the game thread, crashes/deadlocks.
-- **Async thread** — runs `LoopAsync` / `ExecuteWithDelay` callbacks (the pump).
+  mutex*.
+- **Async thread** — runs `LoopAsync` / `ExecuteWithDelay` callbacks.
 
+Crucially, all of these run Lua on coroutines of **one shared global Lua state**,
+and UE4SS does **not** serialize Lua execution between the async and game
+threads. Running Lua on the async thread *at the same time* as the game thread
+races the shared state (GC / string table) and crashes the game ("Fatal error!").
 `ExecuteInGameThread` is **asynchronous**: it queues a closure that runs inside
-the next `ProcessEvent` on the game thread (one action per `ProcessEvent`).
-`game/ue.lua` builds three helpers on top of it:
+the next `ProcessEvent` on the game thread.
 
-- `UE.on_game_thread(fn)` — queue **and wait** for the result (busy-wait with a
-  1 s timeout so a stalled game thread skips the read instead of hanging). Runs
-  inline when already inside one of our game-thread actions (detected by Lua
-  coroutine identity), which avoids re-queuing deadlocks. Used for **reads**
-  (world scan, transforms, vitals, progression, intents).
-- `UE.post(fn)` — fire-and-forget queue, no wait. Used for **writes** (spawn /
-  apply / notify / overlay).
-- `UE.defer(fn)` — hop to the **async** thread via `ExecuteWithDelay(1, …)`
-  before doing any work. **Every keybind and console entry point goes through
-  this** (`ui/menu.lua`), so the worker/game thread is released immediately and
-  the real work runs where blocking `on_game_thread` waits are safe.
+**The model (v0.7.2): ALL mod logic runs on the game thread.** The async thread
+is only a timer. `game/ue.lua` provides:
 
-This is the v0.7.1 fix for the **F7 "fatal error"**: previously `controller.host`
-ran directly inside the worker-thread keybind callback and touched UE off the
-game thread. All UE access is additionally wrapped in `pcall` + `IsValid`. The
-bridge runs its own loop with non-blocking sockets (`settimeout(0)`), so it never
-blocks on I/O.
+- `UE.post(fn)` — run `fn` as a game-thread action. **Inline** if already inside
+  one of our actions (detected by Lua coroutine identity), otherwise queue it
+  fire-and-forget. Used for the pump body, writes, UI, and entry points.
+- `UE.on_game_thread(fn)` — like `post` but returns `ok, result`. Inside an
+  action it is inline/synchronous (the normal case); outside it queues and
+  returns `false, "deferred"` (never blocks). Used for reads.
+- `UE.defer(fn)` — entry-point hop (= `post`). Every keybind / console command
+  goes through it, so the worker/game thread is released immediately.
+
+`main.lua`'s `LoopAsync` is a pure timer: each tick it `UE.post`s the whole pump
+(pump + overlay refresh) to the game thread and does almost no Lua itself. A
+`pending` flag prevents queuing a new tick before the previous one finishes.
+Because the pump runs as one game-thread action, every adapter read/write inside
+it executes **inline and synchronously** — no queuing, no waiting, no races.
+
+To keep the game-thread pump cheap, the large **world scan** lives in its own
+snapshot `up_world.json` (written only on (re)scan, read once by the bridge at
+host start); the per-tick `up_state.json` carries only transform / vitals /
+dynamics. The periodic actor rescan runs every `rescan_interval` (8 s) to limit
+game-thread hitches.
+
+History: v0.7.0 ran `controller.host` directly in the worker-thread keybind
+callback (crash). v0.7.1 deferred to the async thread but used a busy-wait to
+collect read results — that kept the async Lua VM spinning concurrently with the
+game thread and still crashed. v0.7.2 removes the busy-wait entirely and moves
+all logic to the game thread. All UE access is additionally wrapped in
+`pcall` + `IsValid`. The bridge runs its own process loop with non-blocking
+sockets (`settimeout(0)`), so it never blocks on I/O.
 
 ## In-game interface (`ui/`)
 

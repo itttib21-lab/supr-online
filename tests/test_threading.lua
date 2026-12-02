@@ -1,11 +1,12 @@
--- Game-thread marshaling (v0.7.1). UE4SS 3.0.1 runs keybind callbacks on its
--- worker thread, console handlers on the game thread, and LoopAsync /
--- ExecuteWithDelay on the async thread; ExecuteInGameThread is asynchronous.
--- These tests pin the contract that fixes the F7 "fatal error":
---   * UE.on_game_thread waits for a result (and runs inline when nested),
---   * UE.post is fire-and-forget,
---   * UE.defer hops to the async thread before any work,
---   * menu keybinds/console commands defer instead of running inline.
+-- Game-thread marshaling (v0.7.2). UE4SS 3.0.1 shares ONE global Lua state
+-- across its worker / async / game threads and does NOT serialize Lua between
+-- them, so running Lua on the async thread concurrently with the game thread
+-- crashes the game. The safe model: ALL mod logic runs on the game thread;
+-- the async thread is only a timer that posts work. These tests pin that:
+--   * UE.on_game_thread / UE.post run INLINE inside one of our game actions,
+--   * outside an action they queue fire-and-forget (never busy-wait),
+--   * UE.defer posts entry-point work to the game thread,
+--   * menu keybinds / console commands defer instead of running inline.
 local H = require("harness")
 local UE = require("game.ue")
 local Menu = require("ui.menu")
@@ -28,7 +29,7 @@ local function install_sync_game_thread()
   _G.ExecuteInGameThread = function(fn) fn() end
 end
 
-H.test("on_game_thread returns the action result", function()
+H.test("on_game_thread returns the action result (sync executor)", function()
   local s = save_globals()
   install_sync_game_thread()
   local ok, res = UE.on_game_thread(function() return 7 * 6 end)
@@ -53,19 +54,15 @@ H.test("nested on_game_thread runs inline (single queue entry)", function()
   H.eq(queued, 1)   -- the nested call did NOT re-queue
 end)
 
-H.test("on_game_thread times out safely when the game thread stalls", function()
+H.test("on_game_thread outside an action defers WITHOUT blocking", function()
   local s = save_globals()
   _G.RegisterKeyBind = function() end
-  _G.ExecuteInGameThread = function(_fn) end   -- never runs the action
-  local saved_clock, saved_timeout = UE._clock, UE.game_thread_timeout
-  local t = 0
-  UE._clock = function() t = t + 1; return t end
-  UE.game_thread_timeout = 0.5
+  _G.ExecuteInGameThread = function(_fn) end   -- async: never runs here
+  -- Must return immediately (no busy-wait that would race the game thread).
   local ok, err = UE.on_game_thread(function() return "never" end)
-  UE._clock, UE.game_thread_timeout = saved_clock, saved_timeout
   restore_globals(s)
   H.eq(ok, false)
-  H.eq(err, "timeout")
+  H.eq(err, "deferred")
 end)
 
 H.test("post is fire-and-forget and runs the action", function()
@@ -78,6 +75,20 @@ H.test("post is fire-and-forget and runs the action", function()
   H.eq(ret, true)
 end)
 
+H.test("post runs inline inside a game action (no extra queue)", function()
+  local s = save_globals()
+  local queued = 0
+  _G.RegisterKeyBind = function() end
+  _G.ExecuteInGameThread = function(fn) queued = queued + 1; fn() end
+  local ran = false
+  UE.post(function()
+    UE.post(function() ran = true end)   -- nested: inline, not re-queued
+  end)
+  restore_globals(s)
+  H.eq(ran, true)
+  H.eq(queued, 1)
+end)
+
 H.test("post swallows action errors", function()
   local s = save_globals()
   install_sync_game_thread()
@@ -86,31 +97,34 @@ H.test("post swallows action errors", function()
   H.eq(ok, true)   -- error logged, not propagated
 end)
 
-H.test("defer hops to the async thread via ExecuteWithDelay", function()
+H.test("defer hops to the game thread via ExecuteInGameThread", function()
   local s = save_globals()
-  local deferred = {}
-  _G.ExecuteWithDelay = function(ms, fn) deferred[#deferred + 1] = { ms = ms, fn = fn } end
+  local queued = {}
+  _G.RegisterKeyBind = function() end
+  _G.ExecuteInGameThread = function(fn) queued[#queued + 1] = fn end
   local ran = false
   UE.defer(function() ran = true end)
   H.eq(ran, false)          -- not run on the calling thread
-  H.eq(#deferred, 1)
-  deferred[1].fn()               -- async thread picks it up
+  H.eq(#queued, 1)
+  queued[1]()             -- game thread picks it up
   restore_globals(s)
   H.eq(ran, true)
 end)
 
-H.test("defer runs inline when ExecuteWithDelay is absent (headless)", function()
+H.test("defer runs inline when headless", function()
   local s = save_globals()
-  _G.ExecuteWithDelay = nil
+  _G.RegisterKeyBind = nil
+  _G.ExecuteInGameThread = nil
   local ran = false
   UE.defer(function() ran = true end)
   restore_globals(s)
   H.eq(ran, true)
 end)
 
-H.test("defer survives errors in the deferred action", function()
+H.test("defer survives errors in the action", function()
   local s = save_globals()
-  _G.ExecuteWithDelay = nil
+  _G.RegisterKeyBind = nil
+  _G.ExecuteInGameThread = nil
   local ok = pcall(function() UE.defer(function() error("boom") end) end)
   restore_globals(s)
   H.eq(ok, true)
@@ -127,10 +141,10 @@ end
 
 H.test("F7 keybind defers host instead of running it inline", function()
   local s = save_globals()
-  local keybinds, deferred = {}, {}
+  local keybinds, queued = {}, {}
   _G.RegisterKeyBind = function(key, fn) keybinds[key] = fn end
   _G.RegisterConsoleCommandHandler = function() end
-  _G.ExecuteWithDelay = function(_ms, fn) deferred[#deferred + 1] = fn end
+  _G.ExecuteInGameThread = function(fn) queued[#queued + 1] = fn end
   _G.Key = { F7 = 118 }
   local hosted = false
   local c = stub_controller()
@@ -138,19 +152,19 @@ H.test("F7 keybind defers host instead of running it inline", function()
   Menu.register(c)
   H.eq(type(keybinds[118]), "function")
   keybinds[118]()                -- simulate the worker-thread keybind callback
-  H.eq(hosted, false)     -- must NOT touch UE on the worker thread
-  H.eq(#deferred, 1)
-  deferred[1]()                -- async thread runs the real work
+  H.eq(hosted, false)            -- must NOT touch UE on the worker thread
+  H.eq(#queued, 1)
+  queued[1]()                  -- game thread runs the real work
   restore_globals(s)
   H.eq(hosted, true)
 end)
 
 H.test("console 'so host' defers dispatch", function()
   local s = save_globals()
-  local handlers, deferred = {}, {}
+  local handlers, queued = {}, {}
   _G.RegisterKeyBind = function() end
   _G.RegisterConsoleCommandHandler = function(name, fn) handlers[name] = fn end
-  _G.ExecuteWithDelay = function(_ms, fn) deferred[#deferred + 1] = fn end
+  _G.ExecuteInGameThread = function(fn) queued[#queued + 1] = fn end
   _G.Key = {}
   local hosted, got_port = false, nil
   local c = stub_controller()
@@ -159,16 +173,15 @@ H.test("console 'so host' defers dispatch", function()
   -- Space form: params exclude the command name -> { "host", "27015" }.
   handlers["so"](nil, { "host", "27015" }, nil)
   H.eq(hosted, false)
-  H.eq(#deferred, 1)
-  deferred[1]()
+  H.eq(#queued, 1)
+  queued[1]()
   H.eq(hosted, true)
   H.eq(got_port, 27015)
   -- Dotted form: params are just the arguments -> { "27016" }.
-  deferred = {}
-  _G.ExecuteWithDelay = function(_ms, fn) deferred[#deferred + 1] = fn end
+  queued = {}
   handlers["so.host"](nil, { "27016" }, nil)
-  H.eq(#deferred, 1)
-  deferred[1]()
+  H.eq(#queued, 1)
+  queued[1]()
   restore_globals(s)
   H.eq(got_port, 27016)
 end)
