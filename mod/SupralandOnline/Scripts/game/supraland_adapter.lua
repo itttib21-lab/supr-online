@@ -49,7 +49,13 @@ function SupralandAdapter:ctor(opts)
   self.dyn_puppeted = {}     -- id -> true  (client: already neutered for puppeting)
   self.intent_queue = {}
   self.last_scan = 0
-  self.rescan_interval = self.config.rescan_interval or 3.0
+  self.rescan_interval = self.config.rescan_interval or 20.0
+  -- Discrete world change-detection is rate-limited + budgeted so polling a
+  -- large world never stalls the game thread (the cause of "zero FPS" hosting).
+  self.world_poll_interval = 1.0 / (self.config.world_poll_hz or 4)
+  self.world_poll_budget = self.config.world_poll_budget or 120
+  self.last_world_poll = 0
+  self.world_cursor = 0
   self.progress_last = {}    -- key -> last local value (for change detection)
   self._pawn_class = nil
 end
@@ -497,25 +503,43 @@ function SupralandAdapter:poll_intents()
       end
     end
 
-    -- Detect changes / removals among tracked actors.
-    for id, t in pairs(self.tracked) do
-      if not UE.is_valid(t.actor) then
-        q[#q + 1] = { kind = "remove_entity", id = id }
-        self.tracked[id] = nil
-      else
-        local props = self:_read_props(t.actor, t.cat)
-        if not props_equal(props, t.last_props) then
-          local prev = t.last_props
-          -- One-shot triggers (cutscene start / secret reveal) + pooled discovery.
-          local ev = self.bindings.detect_event and self.bindings.detect_event(t.cat, prev, props)
-          if ev then
-            q[#q + 1] = { kind = "event", name = ev, data = { id = id, type = t.cat.type } }
-            if t.cat.progress_member_key then
-              q[#q + 1] = { kind = "progress", op = "member", key = t.cat.progress_member_key, member = id }
+    -- Detect changes / removals among tracked actors. Rate-limited (world_poll_hz)
+    -- and budgeted (world_poll_budget per pass, round-robin cursor) so polling a
+    -- large world never reads thousands of properties in one game-thread frame.
+    -- Discrete state (doors/chests/coins) tolerates a few Hz; changes/removals
+    -- surface within a couple of seconds even for big worlds.
+    if now - self.last_world_poll >= self.world_poll_interval then
+      self.last_world_poll = now
+      local ids = {}
+      for id in pairs(self.tracked) do ids[#ids + 1] = id end
+      local n = #ids
+      if n > 0 then
+        local budget = math.min(self.world_poll_budget, n)
+        for _ = 1, budget do
+          self.world_cursor = (self.world_cursor % n) + 1
+          local id = ids[self.world_cursor]
+          local t = self.tracked[id]
+          if t then
+            if not UE.is_valid(t.actor) then
+              q[#q + 1] = { kind = "remove_entity", id = id }
+              self.tracked[id] = nil
+            else
+              local props = self:_read_props(t.actor, t.cat)
+              if not props_equal(props, t.last_props) then
+                local prev = t.last_props
+                -- One-shot triggers (cutscene start / secret reveal) + pooled discovery.
+                local ev = self.bindings.detect_event and self.bindings.detect_event(t.cat, prev, props)
+                if ev then
+                  q[#q + 1] = { kind = "event", name = ev, data = { id = id, type = t.cat.type } }
+                  if t.cat.progress_member_key then
+                    q[#q + 1] = { kind = "progress", op = "member", key = t.cat.progress_member_key, member = id }
+                  end
+                end
+                t.last_props = props
+                q[#q + 1] = { kind = "set_entity", id = id, type = t.cat.type, props = props }
+              end
             end
           end
-          t.last_props = props
-          q[#q + 1] = { kind = "set_entity", id = id, type = t.cat.type, props = props }
         end
       end
     end

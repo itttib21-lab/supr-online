@@ -58,6 +58,15 @@ function BridgeAdapter:start(role, ip, port)
   self.role = role
   self.dyn_list = nil
   self.last_dyn_scan = 0
+  -- Performance knobs (keep the game-thread pump cheap; see docs/ARCHITECTURE.md).
+  self.dyn_scan_interval = self.config.dyn_scan_interval or 20.0
+  self.dyn_sample_interval = 1.0 / (self.config.dyn_sample_hz or 12)
+  self.dyn_sample_budget = self.config.dyn_sample_budget or 48
+  self.compact_interval = self.config.compact_interval or 2.0
+  self.dyn_cache = {}        -- id -> last sampled transform (latest-wins on wire)
+  self.dyn_cursor = 0        -- round-robin cursor over dyn_list
+  self.last_dyn_sample = 0
+  self.last_compact = 0
   -- Step logs: if the game crashes on a native call, the LAST line printed
   -- pinpoint the failing step (see UE4SS.log).
   Log.info("session step 1/6: scanning world ...")
@@ -68,6 +77,7 @@ function BridgeAdapter:start(role, ip, port)
   if role == "host" then
     Log.info("session step 3/6: enumerating dynamics ...")
     self.dyn_list = self.sup:enumerate_dynamics()
+    self:_sweep_dynamics()   -- populate the pose cache before the bridge samples
   end
   Log.info("session step 4/6: sampling transform + vitals ...")
   local xf = self.sup:sample_local_transform()
@@ -81,6 +91,7 @@ function BridgeAdapter:start(role, ip, port)
     progression_seed = self.prog_seed,
     vitals = vitals,
     dyn_list = self.dyn_list,
+    dynamics = self.dyn_cache,   -- host: poses swept above; join: empty
     ready = true,
   })
   -- Host: seed the bridge's authoritative world via explicit intents so it is
@@ -114,6 +125,21 @@ function BridgeAdapter:stop()
   self.active = false
 end
 
+-- Full sample sweep over the current dyn_list: (re)populate every live pose and
+-- prune ids that disappeared. Runs at host start and on each (re)enumeration, so
+-- the cache always contains every live dynamic (the bridge reads a missing
+-- sample as a removal). Per-tick refreshes afterwards are budgeted.
+function BridgeAdapter:_sweep_dynamics()
+  local live = {}
+  for _, d in ipairs(self.dyn_list or {}) do
+    live[d.id] = true
+    local s = self.sup:sample_dynamic(d.id)
+    if s then self.dyn_cache[d.id] = { pos = s.pos, rot = s.rot, vel = s.vel, type = d.type } end
+  end
+  for id in pairs(self.dyn_cache) do if not live[id] then self.dyn_cache[id] = nil end end
+  self.dyn_cursor = 0
+end
+
 -- Called every game frame by main.lua's loop.
 function BridgeAdapter:pump()
   if not self.active then return end
@@ -130,24 +156,47 @@ function BridgeAdapter:pump()
     ready = true,
   }
   if self.role == "host" then
-    if not self.dyn_list or now - self.last_dyn_scan >= 3.0 then
+    -- Re-enumerate dynamics rarely (full actor walk) and fully (re)populate the
+    -- pose cache. The cache must ALWAYS hold every live dynamic: the bridge
+    -- treats a missing sample as a removal, so an empty cache would delete
+    -- entities. Between sweeps, budgeted round-robin refreshes keep poses fresh.
+    if not self.dyn_list or now - self.last_dyn_scan >= self.dyn_scan_interval then
       self.last_dyn_scan = now
       self.dyn_list = self.sup:enumerate_dynamics()
+      self:_sweep_dynamics()
+      self.last_dyn_sample = now
     end
-    local dyn = {}
-    for _, d in ipairs(self.dyn_list or {}) do
-      local s = self.sup:sample_dynamic(d.id)
-      if s then dyn[d.id] = { pos = s.pos, rot = s.rot, vel = s.vel, type = d.type } end
+    -- Refresh a bounded subset per pass (round-robin). A large dynamic set can
+    -- never read thousands of transforms in one frame; unsampled ids keep their
+    -- last cached pose. A transient nil keeps the last pose (real removals are
+    -- handled by re-enumeration pruning, not by a single missed sample).
+    local list = self.dyn_list or {}
+    local n = #list
+    if n > 0 and now - self.last_dyn_sample >= self.dyn_sample_interval then
+      self.last_dyn_sample = now
+      local budget = math.min(self.dyn_sample_budget, n)
+      for _ = 1, budget do
+        self.dyn_cursor = (self.dyn_cursor % n) + 1
+        local d = list[self.dyn_cursor]
+        local s = self.sup:sample_dynamic(d.id)
+        if s then self.dyn_cache[d.id] = { pos = s.pos, rot = s.rot, vel = s.vel, type = d.type } end
+      end
     end
     up.dyn_list = self.dyn_list
-    up.dynamics = dyn
+    up.dynamics = self.dyn_cache
   end
   self.up_state:write(up)
   local intents = self.sup:poll_intents()
   for _, intent in ipairs(intents) do
     self.up_events:append({ intent = intent })
   end
-  self.up_events:compact(512)
+  -- Compact the intent mailbox on a timer, NOT every tick: compact re-reads and
+  -- re-parses the whole file, which is costly right after host start seeds many
+  -- set_entity intents. The bridge acks + drains it independently.
+  if now - self.last_compact >= self.compact_interval then
+    self.last_compact = now
+    self.up_events:compact(512)
+  end
 
   -- 2) Apply must-not-drop commands from the bridge.
   local cmds = self.down_cmds:read_new()

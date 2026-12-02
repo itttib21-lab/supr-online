@@ -20,6 +20,7 @@ require("test_name_entry")
 require("test_story_secrets")
 require("test_threading")
 require("test_actor_enum")
+require("test_perf")
 
 print("== unit + loopback integration tests ==")
 local ok = H.run()

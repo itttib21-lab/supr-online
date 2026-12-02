@@ -78,12 +78,18 @@ Bindings.world = {
   },
   {
     type = "switch",
-    class_patterns = { "switch", "lever", "button", "pressureplate", "trigger" },
+    -- NOTE: bare "trigger" was removed — it matched every engine TriggerVolume/
+    -- TriggerBox (hundreds per level), flooding the sync set. Add a specific
+    -- pattern (e.g. "puzzletrigger") via calibration if your build needs it.
+    class_patterns = { "switch", "lever", "button", "pressureplate" },
     props = { "bOn", "On", "bActive", "Active", "bPressed", "Pressed", "bEnabled" },
   },
   {
     type = "breakable",
-    class_patterns = { "breakable", "destructible", "crate", "barrel", "pot" },
+    -- NOTE: bare "pot" was removed — as a substring it matched "SpotLight"
+    -- (s-pot-light), so every light became a "breakable". Use "claypot" /
+    -- "breakablepot" via calibration for actual pots.
+    class_patterns = { "breakable", "destructible", "crate", "barrel" },
     props = { "bBroken", "Broken", "bDestroyed", "Health", "bIsBroken" },
   },
   {
@@ -104,7 +110,10 @@ Bindings.world = {
   },
   {
     type = "elevator",
-    class_patterns = { "elevator", "lift", "movingplatform", "platform" },
+    -- NOTE: bare "platform"/"lift" removed — they matched static mesh platforms
+    -- and unrelated actors, turning them into host-simulated dynamics (sampled
+    -- every tick). Keep specific moving-platform patterns; calibrate as needed.
+    class_patterns = { "elevator", "movingplatform", "moving_platform" },
     props = { "bActive", "Active", "bMoving", "TargetFloor", "Floor" },
     dynamic = true,
   },
@@ -182,17 +191,28 @@ Bindings.progress_fields = {
   -- { key = "secrets", prop = nil, kind = "gset", share = false },
 }
 
--- Categories are matched case-insensitively; first match wins.
+-- Categories are matched case-insensitively; first match wins. Memoized per
+-- class-name string: a level has hundreds of actors sharing a few class names,
+-- so caching the result avoids re-running the pattern scan for every actor
+-- during a world walk (a major game-thread cost when hosting).
+local match_cache = {}
+
 function Bindings.match_category(class_name)
+  local hit = match_cache[class_name]
+  if hit ~= nil then return hit or nil end
   local lower = class_name:lower()
+  local found = nil
   for _, cat in ipairs(Bindings.world) do
     for _, pat in ipairs(cat.class_patterns) do
-      if lower:find(pat:lower(), 1, true) then
-        return cat
-      end
+      if lower:find(pat:lower(), 1, true) then found = cat; break end
     end
+    if found then break end
   end
-  return nil
+  match_cache[class_name] = found or false
+  return found
 end
+
+-- Clear the memo after editing Bindings.world for calibration.
+function Bindings.reset_match_cache() match_cache = {} end
 
 return Bindings

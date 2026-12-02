@@ -50,7 +50,7 @@ Radmin VPN. Мод внутри игры читает/пишет объекты 
 мостом через локальный файловый «почтовый ящик». **Ничего компилировать не нужно**
 (готовый рантайм моста собирается скриптом или берётся из Releases).
 
-Сетевое ядро синхронизации **полностью покрыто тестами** (85 тестов, включая
+Сетевое ядро синхронизации **полностью покрыто тестами** (89 тестов, включая
 реальный TCP, снимок мира из 2000 объектов и сходимость 5 игроков). См.
 [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md) — что проверено, а что требует
 калибровки под вашу версию игры.
@@ -145,7 +145,7 @@ The in-game mod reads/writes UE4 actors and exchanges state with the bridge over
 local file mailbox. **No C++ compilation is required** (the bridge runtime is
 built by a script or downloaded from Releases).
 
-The sync core is **fully tested** (85 tests, including real TCP, a 2000-object
+The sync core is **fully tested** (89 tests, including real TCP, a 2000-object
 world snapshot, and 5-player convergence). See [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md)
 for what is verified vs. what needs per-version calibration.
 
@@ -209,9 +209,9 @@ docs/                     setup, architecture, protocol, limitations
 
 ```bash
 make toolchain     # build local Lua 5.4 + LuaSocket (Linux/macOS)
-make test          # unit + loopback integration (81 tests)
+make test          # unit + loopback integration (85 tests)
 make test-tcp      # real TCP + companion bridge integration (4 tests)
-make test-all      # everything (85 tests)
+make test-all      # everything (89 tests)
 make sim           # headless 5-player co-op demo over real TCP
 make package       # build a release zip
 ```

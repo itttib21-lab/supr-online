@@ -194,6 +194,34 @@ UE4SS bitfield/struct userdata never reaches the JSON encoder. Host start logs
 six numbered steps (`session step N/6 …`) so any future native crash is pinned to
 the exact failing step in `UE4SS.log`.
 
+**Performance: keeping the game-thread pump cheap (v0.7.4).** Once `FindAllOf`
+actually returned the level's hundreds/thousands of actors, hosting tanked FPS to
+near zero: the pump ran on the game thread and did *unbounded* O(all-actors) work
+every 33 ms tick — reading every tracked actor's properties, sampling every
+dynamic's transform, and re-parsing the whole intent mailbox (`compact`) each
+tick. Broad default class patterns made it worse (`"pot"` matched `SpotLight`,
+`"trigger"` matched every `TriggerVolume`, bare `"platform"` matched static
+meshes), inflating the synced set. v0.7.4 bounds every per-tick cost:
+
+- **Discrete world polling** (`poll_intents`) is rate-limited to `world_poll_hz`
+  (4 Hz) and budgeted to `world_poll_budget` (120) actors per pass via a
+  round-robin cursor; changes/removals surface within a couple of seconds even
+  for big worlds. The local player's transform/vitals still push every tick.
+- **Host dynamics** are sampled at `dyn_sample_hz` (12 Hz), at most
+  `dyn_sample_budget` (48) per pass (round-robin). A pose **cache** always holds
+  every live dynamic — a full sweep runs at host start and on each
+  re-enumeration (`dyn_scan_interval`, 20 s) — because the bridge reads a missing
+  sample as a *removal*. Between sweeps, budgeted refreshes update subsets and a
+  transient `nil` keeps the last pose (real removals come from re-enumeration).
+- **Intent-mailbox compaction** runs on a timer (`compact_interval`, 2 s), not
+  every tick, so the thousands of `set_entity` intents seeded at host start are
+  not re-parsed 30×/second.
+- **Category matching** (`Bindings.match_category`) is memoized per class-name
+  string, and full actor walks are infrequent (`rescan_interval` /
+  `dyn_scan_interval`, 20 s). The false-positive patterns were removed.
+
+All knobs live in `config.lua` and can be tuned live with `so.set`.
+
 ## In-game interface (`ui/`)
 
 The visible interface is split into a **pure view-model** and a **renderer**:

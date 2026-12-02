@@ -37,8 +37,18 @@ return {
   show_nametags = true,    -- floating nickname above each remote player
   nametag_height = 90,     -- cm above the avatar root (above the head)
   nametag_size = 24,       -- world text size of the nickname
-  rescan_interval = 8.0,   -- seconds between scans for newly streamed actors
-                           -- (the scan runs on the game thread; keep it infrequent)
+  rescan_interval = 20.0,  -- seconds between full actor walks for newly streamed
+                           -- actors (runs on the game thread; keep it infrequent)
+
+  -- Performance (v0.7.4): keep the game-thread pump cheap so hosting does not
+  -- tank FPS. The local player's transform/vitals still push every tick; the
+  -- expensive world work below is rate-limited and budgeted.
+  world_poll_hz = 4,        -- discrete world change-detection rate (doors/chests/coins)
+  world_poll_budget = 120,  -- max tracked actors checked per world-poll pass (round-robin)
+  dyn_sample_hz = 12,       -- host dynamic-entity (enemy/physics) transform sample rate
+  dyn_sample_budget = 48,   -- max dynamics sampled per pass (round-robin over the rest)
+  dyn_scan_interval = 20.0, -- seconds between dynamic re-enumeration (full actor walk)
+  compact_interval = 2.0,   -- seconds between intent-mailbox compactions (not every tick)
 
   -- Reliability.
   resync_interval = 30,    -- host sends a full keyframe snapshot every N seconds (0=off)
