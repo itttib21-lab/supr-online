@@ -1,5 +1,7 @@
 # Installation
 
+> 🇷🇺 Полный пошаговый гайд на русском (как поиграть с другом): [PLAY_GUIDE_RU.md](PLAY_GUIDE_RU.md).
+
 Three pieces: **UE4SS** (mod loader), **this mod + bridge**, and **Radmin VPN**.
 Everyone in the session installs UE4SS + the mod + the bridge. Only the host needs
 to be reachable on the Radmin network (see [RADMIN_SETUP.md](RADMIN_SETUP.md)).
