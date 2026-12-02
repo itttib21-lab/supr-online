@@ -61,15 +61,18 @@ function SupralandAdapter:now() return now_seconds() end
 
 -- ---- local transform ----
 function SupralandAdapter:sample_local_transform()
-  local pawn = UE.player_pawn()
-  if not pawn then
-    return { pos = { x = 0, y = 0, z = 0 }, rot = { pitch = 0, yaw = 0, roll = 0 }, vel = { x = 0, y = 0, z = 0 } }
-  end
-  return {
-    pos = UE.get_location(pawn) or { x = 0, y = 0, z = 0 },
-    rot = UE.get_rotation(pawn) or { pitch = 0, yaw = 0, roll = 0 },
-    vel = UE.get_velocity(pawn),
-  }
+  local zero = { pos = { x = 0, y = 0, z = 0 }, rot = { pitch = 0, yaw = 0, roll = 0 }, vel = { x = 0, y = 0, z = 0 } }
+  -- Called from the async pump/start; marshal the UE reads to the game thread.
+  local ok, xf = UE.on_game_thread(function()
+    local pawn = UE.player_pawn()
+    if not pawn then return zero end
+    return {
+      pos = UE.get_location(pawn) or { x = 0, y = 0, z = 0 },
+      rot = UE.get_rotation(pawn) or { pitch = 0, yaw = 0, roll = 0 },
+      vel = UE.get_velocity(pawn),
+    }
+  end)
+  return (ok and xf) or zero
 end
 
 -- ---- remote avatars (visual clones of the player character) ----
@@ -141,7 +144,7 @@ end
 function SupralandAdapter:spawn_avatar(id, name)
   if self.config.spawn_avatars == false then return end
   if self.avatar_actors[id] then return end
-  UE.on_game_thread(function()
+  UE.post(function()
     local class = self._pawn_class()
     if not class then return end
     local pawn = UE.player_pawn()
@@ -167,20 +170,23 @@ function SupralandAdapter:spawn_avatar(id, name)
 end
 
 function SupralandAdapter:update_avatar(id, xf)
-  local proxy = self.avatar_actors[id]
-  if not UE.is_valid(proxy) then return end
-  if xf.pos then
-    UE.set_location(proxy, xf.pos)
-    self:_update_nametag(id, xf.pos)
-  end
-  if xf.rot then UE.set_rotation(proxy, xf.rot) end
+  -- Called from the async pump; marshal all UE touches to the game thread.
+  UE.post(function()
+    local proxy = self.avatar_actors[id]
+    if not UE.is_valid(proxy) then return end
+    if xf.pos then
+      UE.set_location(proxy, xf.pos)
+      self:_update_nametag(id, xf.pos)
+    end
+    if xf.rot then UE.set_rotation(proxy, xf.rot) end
+  end)
 end
 
 function SupralandAdapter:despawn_avatar(id)
   local proxy = self.avatar_actors[id]
   local tag = self.avatar_nametags[id]
   if proxy or tag then
-    UE.on_game_thread(function()
+    UE.post(function()
       if proxy then UE.destroy_actor(proxy) end
       if tag then UE.destroy_actor(tag) end
     end)
@@ -257,21 +263,25 @@ function SupralandAdapter:enumerate_dynamics()
 end
 
 function SupralandAdapter:sample_dynamic(id)
-  local info = self.dyn_index[id]
-  if not info or not UE.is_valid(info.actor) then return nil end
-  local pos = UE.get_location(info.actor)
-  if not pos then return nil end
-  return {
-    pos = pos,
-    rot = UE.get_rotation(info.actor) or { pitch = 0, yaw = 0, roll = 0 },
-    vel = UE.get_velocity(info.actor) or { x = 0, y = 0, z = 0 },
-  }
+  local ok, s = UE.on_game_thread(function()
+    local info = self.dyn_index[id]
+    if not info or not UE.is_valid(info.actor) then return nil end
+    local pos = UE.get_location(info.actor)
+    if not pos then return nil end
+    return {
+      pos = pos,
+      rot = UE.get_rotation(info.actor) or { pitch = 0, yaw = 0, roll = 0 },
+      vel = UE.get_velocity(info.actor) or { x = 0, y = 0, z = 0 },
+    }
+  end)
+  if ok then return s end
+  return nil
 end
 
 -- Client: position a dynamic puppet. On first apply, neuter local simulation
 -- (AI / physics) so the network transform drives it instead of fighting it.
 function SupralandAdapter:apply_dynamic(id, xf, _etype)
-  UE.on_game_thread(function()
+  UE.post(function()
     local info = self.dyn_index[id]
     if not info or not UE.is_valid(info.actor) then
       -- Try to locate it (may have streamed in since the last enumeration).
@@ -302,12 +312,16 @@ end
 -- ---- player vitals ----
 
 function SupralandAdapter:sample_local_vitals()
-  local pawn = UE.player_pawn()
-  if not pawn then return nil end
-  local hp = UE.read_prop(pawn, "Health")
-  if type(hp) ~= "number" then return nil end
-  local maxhp = UE.read_prop(pawn, "MaxHealth")
-  return { hp = hp, maxhp = type(maxhp) == "number" and maxhp or hp }
+  local ok, v = UE.on_game_thread(function()
+    local pawn = UE.player_pawn()
+    if not pawn then return nil end
+    local hp = UE.read_prop(pawn, "Health")
+    if type(hp) ~= "number" then return nil end
+    local maxhp = UE.read_prop(pawn, "MaxHealth")
+    return { hp = hp, maxhp = type(maxhp) == "number" and maxhp or hp }
+  end)
+  if ok then return v end
+  return nil
 end
 
 function SupralandAdapter:set_avatar_vitals(id, hp, maxhp)
@@ -369,7 +383,7 @@ function SupralandAdapter:_apply_props(actor, cat, props)
 end
 
 function SupralandAdapter:apply_entity(id, entity)
-  UE.on_game_thread(function()
+  UE.post(function()
     self:_ensure_index()
     local info = self:_find_actor(id)
     if not info then return end
@@ -381,7 +395,7 @@ function SupralandAdapter:apply_entity(id, entity)
 end
 
 function SupralandAdapter:remove_entity(id)
-  UE.on_game_thread(function()
+  UE.post(function()
     local info = self:_find_actor(id)
     if not info then return end
     local actor = info.actor
@@ -398,28 +412,33 @@ end
 -- ---- progression ----
 function SupralandAdapter:read_progression()
   -- Seed the host's shared progression from the local player's current values.
-  local state = { flags = {}, gset = {}, counters = {}, lww = {} }
-  local pawn = UE.player_pawn()
-  if not pawn then return state end
-  for _, f in ipairs(self.bindings.progress_fields) do
-    local v = UE.read_prop(pawn, f.prop)
-    if v ~= nil then
-      if f.kind == "flag" and v then
-        state.flags[f.key] = true
-      elseif f.kind == "count" and type(v) == "number" then
-        state.counters[f.key] = { [self.pid] = { p = v, n = 0 } }
-      elseif f.kind == "lww" then
-        state.lww[f.key] = { v = v, ts = os.time(), node = self.pid }
+  -- Called from async start(); marshal the UE reads to the game thread.
+  local ok, state = UE.on_game_thread(function()
+    local st = { flags = {}, gset = {}, counters = {}, lww = {} }
+    local pawn = UE.player_pawn()
+    if not pawn then return st end
+    for _, f in ipairs(self.bindings.progress_fields) do
+      local v = UE.read_prop(pawn, f.prop)
+      if v ~= nil then
+        if f.kind == "flag" and v then
+          st.flags[f.key] = true
+        elseif f.kind == "count" and type(v) == "number" then
+          st.counters[f.key] = { [self.pid] = { p = v, n = 0 } }
+        elseif f.kind == "lww" then
+          st.lww[f.key] = { v = v, ts = os.time(), node = self.pid }
+        end
+        self.progress_last[f.key] = v
       end
-      self.progress_last[f.key] = v
     end
-  end
-  return state
+    return st
+  end)
+  if ok and state then return state end
+  return { flags = {}, gset = {}, counters = {}, lww = {} }
 end
 
 function SupralandAdapter:apply_progression(state)
   if not state then return end
-  UE.on_game_thread(function()
+  UE.post(function()
     local pawn = UE.player_pawn()
     if not pawn then return end
     for _, f in ipairs(self.bindings.progress_fields) do
@@ -535,7 +554,7 @@ end
 
 function SupralandAdapter:notify(text)
   Log.info(text)
-  UE.on_game_thread(function()
+  UE.post(function()
     local ks = UE.kismet_system()
     local pc = UE.player_controller()
     if ks and pc then

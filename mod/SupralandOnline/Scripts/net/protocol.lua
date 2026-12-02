@@ -17,7 +17,7 @@ local json = require("util.json")
 local Protocol = {}
 
 Protocol.VERSION = 3          -- bump on breaking wire changes (v3: host-time clock sync)
-Protocol.MOD_VERSION = "0.7.0" -- 0.7.0: sync cutscenes + secret passages (event channel + pooled secrets)
+Protocol.MOD_VERSION = "0.7.1" -- 0.7.1: fix F7 fatal error (game-thread marshaling); 0.7.0: cutscenes + secrets
 Protocol.MAX_FRAME = 8 * 1024 * 1024 -- 8 MiB hard cap (anti-corruption / abuse)
 
 -- Message types. Direction noted: C->H client to host, H->C host to client,

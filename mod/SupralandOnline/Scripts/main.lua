@@ -49,7 +49,12 @@ local function ensure_ipc_dir()
   os.execute('mkdir -p "' .. IPC_DIR .. '" 2>/dev/null')
 end
 
-local function in_game() return UE.is_valid(UE.player_pawn()) end
+-- Marshaled: called from the async thread (deferred commands / auto-host loop)
+-- and from inside overlay game-thread actions (where it runs inline).
+local function in_game()
+  local ok, v = UE.on_game_thread(function() return UE.is_valid(UE.player_pawn()) end)
+  return ok and v or false
+end
 
 local function bridge_alive()
   local st = IPC.snapshot(IPC_DIR .. "/bridge_status.json"):read()

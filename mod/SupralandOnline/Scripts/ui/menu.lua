@@ -16,6 +16,7 @@
 --   so.dumpplayer         dump local player properties
 --   so.help               list commands
 local Log = require("util.log")
+local UE = require("game.ue")
 local Discovery = require("game.discovery")
 
 local Menu = {}
@@ -92,10 +93,13 @@ function Menu.register(controller)
   -- Space form: "so host 27015". UE4SS matches the first token exactly and
   -- passes the remaining tokens as parameters (command name excluded), so the
   -- subcommand is params[1] and the arguments start at params[2].
+  -- The handler runs on the GAME thread: hop to the async thread (UE.defer)
+  -- before doing any work, or blocking game-thread waits would deadlock.
   RegisterConsoleCommandHandler("so", function(_full, params, _ar)
     local args = {}
     for i = 2, #params do args[#args + 1] = params[i] end
-    dispatch(controller, params[1], args)
+    local sub = params[1]
+    UE.defer(function() dispatch(controller, sub, args) end)
     return true
   end)
 
@@ -104,7 +108,9 @@ function Menu.register(controller)
   -- parameters here are already just the arguments.
   for _, sub in ipairs(SUBCOMMANDS) do
     RegisterConsoleCommandHandler("so." .. sub, function(_full, params, _ar)
-      dispatch(controller, sub, params)
+      local args = {}
+      for i = 1, #params do args[i] = params[i] end
+      UE.defer(function() dispatch(controller, sub, args) end)
       return true
     end)
   end
@@ -112,13 +118,13 @@ function Menu.register(controller)
   -- Keybinds.
   if _G.RegisterKeyBind and _G.Key then
     local kb = controller.config.keybinds or {}
+    -- Keybind callbacks fire on UE4SS's WORKER thread while it holds the
+    -- action mutex. Doing UE work (or waiting on the game thread) here crashes
+    -- or deadlocks — the F7 "fatal error". Hop to the async thread first.
     local function bind(name, fn)
       local key = _G.Key[name]
       if key then
-        RegisterKeyBind(key, function()
-          local ok, err = pcall(fn)
-          if not ok then Log.error("keybind error:", err) end
-        end)
+        RegisterKeyBind(key, function() UE.defer(fn) end)
       end
     end
     bind(kb.menu, function() if controller.menu then controller.menu() end end)
@@ -131,10 +137,7 @@ function Menu.register(controller)
     -- Nickname typing. These callbacks no-op unless the name editor is open,
     -- so normal gameplay keys are unaffected the rest of the time.
     local function reg(key, fn)
-      RegisterKeyBind(key, function()
-        local ok, err = pcall(fn)
-        if not ok then Log.error("keybind error:", err) end
-      end)
+      RegisterKeyBind(key, function() UE.defer(fn) end)
     end
     local function namekey(kind, ch)
       return function() if controller.name_key then controller.name_key(kind, ch) end end

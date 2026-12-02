@@ -157,7 +157,7 @@ end
 function Overlay:show()
   self.visible = true
   if not UE.available() then return end
-  UE.on_game_thread(function()
+  UE.post(function()
     if self.renderer == "umg" then
       self:_build()
       if self.widget and UE.is_valid(self.widget) then
@@ -175,7 +175,7 @@ end
 function Overlay:hide()
   self.visible = false
   if self.widget and UE.is_valid(self.widget) then
-    UE.on_game_thread(function() pcall(function() self.widget:SetVisibility(2) end) end) -- 2 = Hidden
+    UE.post(function() pcall(function() self.widget:SetVisibility(2) end) end) -- 2 = Hidden
   end
 end
 
@@ -216,13 +216,13 @@ function Overlay:refresh(now)
   if now - self.last_refresh < interval then return end
   self.last_refresh = now
   if not UE.available() then return end
-  UE.on_game_thread(function() self:_refresh_now() end)
+  UE.post(function() self:_refresh_now() end)
 end
 
 -- Hot-reload / session cleanup.
 function Overlay:destroy()
   if self.widget and UE.is_valid(self.widget) then
-    UE.on_game_thread(function()
+    UE.post(function()
       pcall(function() self.widget:RemoveFromParent() end)
       pcall(function() self.widget:SetVisibility(2) end)
     end)

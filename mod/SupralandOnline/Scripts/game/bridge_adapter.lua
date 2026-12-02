@@ -114,11 +114,16 @@ function BridgeAdapter:pump()
       self.last_dyn_scan = now
       self.dyn_list = self.sup:enumerate_dynamics()
     end
+    -- Sample every dynamic in ONE game-thread round-trip: the per-entity
+    -- sample_dynamic calls nest inside this action and run inline, instead of
+    -- each queuing (and busy-waiting for) its own ProcessEvent.
     local dyn = {}
-    for _, d in ipairs(self.dyn_list or {}) do
-      local s = self.sup:sample_dynamic(d.id)
-      if s then dyn[d.id] = { pos = s.pos, rot = s.rot, vel = s.vel, type = d.type } end
-    end
+    UE.on_game_thread(function()
+      for _, d in ipairs(self.dyn_list or {}) do
+        local s = self.sup:sample_dynamic(d.id)
+        if s then dyn[d.id] = { pos = s.pos, rot = s.rot, vel = s.vel, type = d.type } end
+      end
+    end)
     up.dyn_list = self.dyn_list
     up.dynamics = dyn
   end

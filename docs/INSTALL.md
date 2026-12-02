@@ -134,6 +134,7 @@ class/property names vary. See [CALIBRATION.md](CALIBRATION.md):
 
 | Symptom | Fix |
 |---|---|
+| **Fatal error / crash when pressing F7 (or F8)** | Update to **0.7.1+** (re-run the installer). In 0.7.0 and earlier, host/join ran directly inside UE4SS's worker-thread keybind callback and touched UE off the game thread, which could crash the game. 0.7.1 marshals all UE work to the game thread. |
 | `so.host` says "Bridge not running" | Start `run_bridge.bat`; keep it open. |
 | Bridge: "LuaSocket not found" | Build/download the runtime (step 2). |
 | Friend can't connect | Same Radmin network? Correct `26.x.x.x` IP? Allow the bridge through Windows Firewall (see RADMIN_SETUP). |

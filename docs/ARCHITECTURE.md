@@ -132,10 +132,35 @@ same map, which makes them natural network IDs.
 
 ## Threading
 
-UE4SS runs the pump via `LoopAsync` (off the game thread). All UE4 object access
-is marshaled with `ExecuteInGameThread` and wrapped in `pcall` + `IsValid`
-(`game/ue.lua`). The bridge runs its own loop with non-blocking sockets
-(`settimeout(0)`), so it never blocks on I/O.
+UE4SS 3.0.1 has **three** relevant threads, and code must respect which one it
+runs on (verified against the v3.0.1 sources):
+
+- **Game thread** — the only thread that may touch UE4 objects / call UFunctions.
+- **Worker thread** — fires `RegisterKeyBind` callbacks *while holding the action
+  mutex*. Calling UE here, or waiting on the game thread, crashes/deadlocks.
+- **Async thread** — runs `LoopAsync` / `ExecuteWithDelay` callbacks (the pump).
+
+`ExecuteInGameThread` is **asynchronous**: it queues a closure that runs inside
+the next `ProcessEvent` on the game thread (one action per `ProcessEvent`).
+`game/ue.lua` builds three helpers on top of it:
+
+- `UE.on_game_thread(fn)` — queue **and wait** for the result (busy-wait with a
+  1 s timeout so a stalled game thread skips the read instead of hanging). Runs
+  inline when already inside one of our game-thread actions (detected by Lua
+  coroutine identity), which avoids re-queuing deadlocks. Used for **reads**
+  (world scan, transforms, vitals, progression, intents).
+- `UE.post(fn)` — fire-and-forget queue, no wait. Used for **writes** (spawn /
+  apply / notify / overlay).
+- `UE.defer(fn)` — hop to the **async** thread via `ExecuteWithDelay(1, …)`
+  before doing any work. **Every keybind and console entry point goes through
+  this** (`ui/menu.lua`), so the worker/game thread is released immediately and
+  the real work runs where blocking `on_game_thread` waits are safe.
+
+This is the v0.7.1 fix for the **F7 "fatal error"**: previously `controller.host`
+ran directly inside the worker-thread keybind callback and touched UE off the
+game thread. All UE access is additionally wrapped in `pcall` + `IsValid`. The
+bridge runs its own loop with non-blocking sockets (`settimeout(0)`), so it never
+blocks on I/O.
 
 ## In-game interface (`ui/`)
 

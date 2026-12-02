@@ -26,14 +26,90 @@ function UE.is_valid(o)
   return ok and v == true
 end
 
--- Run fn on the game thread, swallowing errors. Returns ok, result.
+-- ---- game-thread marshaling (UE4SS 3.0.1 semantics) ----
+-- UE4SS facts that shape this code (verified against v3.0.1 sources):
+--   * RegisterKeyBind callbacks run on UE4SS's WORKER thread, console command
+--     handlers on the GAME thread, LoopAsync/ExecuteWithDelay callbacks on the
+--     ASYNC thread. Calling UFunctions directly from the worker/async thread
+--     can crash the game ("Fatal error!") — every UE touch must be marshaled.
+--   * ExecuteInGameThread is ASYNCHRONOUS: it queues the closure and returns
+--     immediately; the closure runs inside the next ProcessEvent on the game
+--     thread (one queued action per ProcessEvent).
+--   * Waiting for a queued action is only safe from the ASYNC thread. The
+--     worker thread holds the action mutex while a keybind callback runs, and
+--     the game thread obviously cannot wait for itself — so keybind/console
+--     entry points must first hop to the async thread via UE.defer below.
+
+UE.game_thread_timeout = 1.0   -- seconds; a stalled game thread skips the read
+UE._clock = os.clock           -- injectable for tests
+
+-- The Lua coroutine currently executing one of OUR game-thread actions.
+-- Hook states are lua_newthread coroutines of the main state, so identity
+-- comparison reliably detects nested calls (which must run inline: queuing
+-- from inside an action would deadlock, only one action runs per ProcessEvent).
+local action_co = nil
+
+local function run_action(fn)
+  local prev = action_co
+  action_co = coroutine.running()
+  local ok, res = pcall(fn)
+  action_co = prev
+  return ok, res
+end
+
+function UE.in_game_action()
+  return action_co ~= nil and coroutine.running() == action_co
+end
+
+-- Fire-and-forget: queue fn on the game thread, never wait. Use for writes
+-- and UI where no return value is needed (spawn/apply/notify/overlay).
+function UE.post(fn)
+  if not UE.available() then return pcall(fn) end
+  ExecuteInGameThread(function()
+    local ok, err = run_action(fn)
+    if not ok then Log.error("game-thread action error:", err) end
+  end)
+  return true
+end
+
+-- Run fn on the game thread and WAIT for its result. Returns ok, result.
+-- Safe from the async thread (LoopAsync / ExecuteWithDelay) and inline when
+-- already inside one of our game-thread actions. On timeout returns
+-- false, "timeout" so callers can fall back instead of hanging.
 function UE.on_game_thread(fn)
   if not UE.available() then return pcall(fn) end
+  if UE.in_game_action() then return pcall(fn) end
+  local done = false
   local ok, res
   ExecuteInGameThread(function()
-    ok, res = pcall(fn)
+    ok, res = run_action(fn)
+    done = true
   end)
+  local start = UE._clock()
+  while not done do
+    if UE._clock() - start >= UE.game_thread_timeout then
+      Log.warn("game thread busy; action skipped (timeout)")
+      return false, "timeout"
+    end
+  end
   return ok, res
+end
+
+-- Hop to UE4SS's async thread before doing any real work. Keybind callbacks
+-- (worker thread) and console handlers (game thread) MUST go through this:
+-- it releases the input hook / console frame immediately and serializes the
+-- work with the LoopAsync pump, where blocking on_game_thread waits are safe.
+-- Headless (tests / plain Lua): run inline.
+function UE.defer(fn)
+  if _G.ExecuteWithDelay then
+    ExecuteWithDelay(1, function()
+      local ok, err = pcall(fn)
+      if not ok then Log.error("deferred action error:", err) end
+    end)
+  else
+    local ok, err = pcall(fn)
+    if not ok then Log.error("deferred action error:", err) end
+  end
 end
 
 function UE.player_controller()
