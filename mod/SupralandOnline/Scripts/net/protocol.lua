@@ -17,7 +17,7 @@ local json = require("util.json")
 local Protocol = {}
 
 Protocol.VERSION = 3          -- bump on breaking wire changes (v3: host-time clock sync)
-Protocol.MOD_VERSION = "0.4.1" -- 0.4.1: fix console commands (so.* + so <cmd>), keybinds unchanged
+Protocol.MOD_VERSION = "0.4.2" -- 0.4.2: fix F6 panel collapsing to a tiny square (canvas slot size)
 Protocol.MAX_FRAME = 8 * 1024 * 1024 -- 8 MiB hard cap (anti-corruption / abuse)
 
 -- Message types. Direction noted: C->H client to host, H->C host to client,

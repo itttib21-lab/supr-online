@@ -65,6 +65,10 @@ function Overlay:_text(parent, str, size, color)
   pcall(function()
     tb:SetColorAndOpacity({ SpecifiedColor = color or { R = 0.92, G = 0.96, B = 1, A = 1 }, ColorUseRule = 0 })
   end)
+  -- Set the font size two ways: a direct nested write, then the struct
+  -- round-trip (read-modify-write). Different UE4SS builds honor one or the
+  -- other; a 0-size font would make the text (and auto-sized panel) collapse.
+  pcall(function() tb.Font.Size = size or 16 end)
   pcall(function()
     local font = tb.Font
     if font then font.Size = size or 16; tb.Font = font end
@@ -106,6 +110,12 @@ function Overlay:_build()
       slot:SetAlignment({ X = 0, Y = 0 })
       slot:SetPosition({ X = 24, Y = 24 })
     end)
+    -- Size the slot to its content. Without this the canvas slot stays ~0x0 and
+    -- the whole panel collapses to a tiny background square in the corner.
+    -- Auto-size gives a snug fit; the explicit size is a fallback for builds
+    -- where auto-size is not honored (it is ignored when auto-size works).
+    pcall(function() slot:SetAutoSize(true) end)
+    pcall(function() slot:SetSize({ X = 520, Y = 440 }) end)
     pcall(function() border:SetBrushColor({ R = 0.04, G = 0.06, B = 0.10, A = 0.88 }) end)
     pcall(function() border:SetPadding({ Left = 18, Top = 14, Right = 18, Bottom = 14 }) end)
 

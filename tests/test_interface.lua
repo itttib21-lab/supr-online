@@ -42,18 +42,21 @@ end)
 
 -- ---- fake UE4SS object graph ----
 local function fake_obj(kind)
-  local o = { _kind = kind, _valid = true, Font = { Size = 0 }, _prints = 0 }
+  local o = { _kind = kind, _valid = true, Font = { Size = 0 }, _prints = 0, _calls = {} }
   function o:IsValid() return self._valid end
   function o:SetText(t) self._text = t end
   function o:SetVisibility(v) self._visibility = v end
   function o:AddToViewport(z) self._viewport = z end
   function o:SetOwningPlayer(pc) self._owner = pc end
   function o:RemoveFromParent() self._removed = true end
-  function o:AddChild(_child) return fake_obj("slot") end
-  function o:AddChildToVerticalBox(_child) return fake_obj("slot") end
+  function o:AddChild(_child) local s = fake_obj("slot"); self._last_slot = s; return s end
+  function o:AddChildToVerticalBox(_child) local s = fake_obj("slot"); self._last_slot = s; return s end
   function o:PrintString(_pc, line, ...) self._prints = self._prints + 1; self._last = line; return true end
-  -- Any other UMG setter is a harmless no-op.
-  return setmetatable(o, { __index = function() return function() end end })
+  -- Any other UMG setter is recorded (so tests can assert layout calls) and
+  -- otherwise a harmless no-op.
+  return setmetatable(o, { __index = function(t, k)
+    return function(_, ...) t._calls[#t._calls + 1] = { name = k, args = { ... } } end
+  end })
 end
 
 -- Install fake globals; returns a restore fn. umg=false makes UMG classes missing.
@@ -103,6 +106,23 @@ H.test("interface: UMG panel builds, shows status, and toggles", function()
   H.eq(ov.widget._visibility, 0, "visible after show")
   H.ok(ov.status_text, "status text block exists")
   H.ok(ov.status_text._text and ov.status_text._text:find("HOST", 1, true), "status shows HOST")
+
+  -- Regression: the canvas slot must be sized, otherwise the panel collapses to
+  -- a tiny background square in the corner (the reported bug). Either auto-size
+  -- or an explicit non-zero size fixes it.
+  local canvas = ov.widget.WidgetTree.RootWidget
+  H.ok(canvas, "canvas is the root widget")
+  local slot = canvas._last_slot
+  H.ok(slot, "border got a canvas slot")
+  local function slot_call(name)
+    for _, c in ipairs(slot._calls) do if c.name == name then return c end end
+    return nil
+  end
+  local auto = slot_call("SetAutoSize")
+  local size = slot_call("SetSize")
+  H.ok((auto and auto.args[1] == true) or (size and size.args[1] and size.args[1].X > 0),
+    "canvas slot is sized (auto-size or explicit) so the panel won't collapse")
+  H.ok(ov.status_text.Font.Size > 0, "status text has a non-zero font size")
 
   -- Refresh updates the live status text.
   session.coins = 99
