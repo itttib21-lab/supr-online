@@ -98,7 +98,7 @@ H.test("interface: UMG panel builds, shows status, and toggles", function()
   local Overlay = require("ui.overlay")
   local session = { role = "host", id = "host", world_count = 5, coins = 2, rtt = 8,
     peers = { { name = "Host", you = true } } }
-  local ov = Overlay.new(fake_controller(session), { default_host_ip = "26.0.0.1" })
+  local ov = Overlay.new(fake_controller(session), { default_host_ip = "26.0.0.1", renderer = "umg" })
   ov:show()
   H.ok(ov.built, "panel constructed")
   H.ok(not ov.failed, "no fallback triggered")
@@ -146,12 +146,37 @@ H.test("interface: falls back to on-screen text when UMG is unavailable", functi
   local restore, _pc, ks = install_ue(false)
   package.loaded["ui.overlay"] = nil
   local Overlay = require("ui.overlay")
-  local ov = Overlay.new(fake_controller(nil), { default_host_ip = "26.0.0.1" })
+  local ov = Overlay.new(fake_controller(nil), { default_host_ip = "26.0.0.1", renderer = "umg" })
   ov:show()
   H.ok(ov.failed, "UMG build failed -> fallback")
   H.ok(not ov.built, "no widget built")
   H.ok(ks._prints > 0, "interface drawn via PrintString fallback")
   H.ok(ks._last ~= nil, "fallback emitted text")
+  restore()
+  package.loaded["ui.overlay"] = nil
+end)
+
+-- ---- default text renderer (reliable on every build; no UMG needed) ----
+H.test("interface: default text renderer draws status + controls via PrintString", function()
+  local restore, _pc, ks = install_ue(true)
+  package.loaded["ui.overlay"] = nil
+  local Overlay = require("ui.overlay")
+  local ov = Overlay.new(fake_controller(nil), {
+    default_host_ip = "26.0.0.1",
+    keybinds = { menu = "F6", host = "F7", join = "F8", leave = "F9", status = "F10" },
+  })
+  H.eq(ov.renderer, "text", "default renderer is text")
+  ov:show()
+  H.ok(ov.text_mode, "text mode active")
+  H.ok(not ov.built, "no UMG panel built in text mode")
+  H.ok(ks._prints > 0, "status + controls drawn via PrintString")
+  H.ok(ks._last ~= nil, "text emitted")
+  -- A refresh redraws the whole list once (not per-line every frame).
+  local before = ks._prints
+  ov:refresh(1000)
+  H.ok(ks._prints > before, "refresh redraws the text display")
+  ov:destroy()
+  H.ok(not ov.visible, "destroy hides the interface")
   restore()
   package.loaded["ui.overlay"] = nil
 end)

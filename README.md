@@ -45,7 +45,7 @@ Radmin VPN. Мод внутри игры читает/пишет объекты 
 мостом через локальный файловый «почтовый ящик». **Ничего компилировать не нужно**
 (готовый рантайм моста собирается скриптом или берётся из Releases).
 
-Сетевое ядро синхронизации **полностью покрыто тестами** (48 тестов, включая
+Сетевое ядро синхронизации **полностью покрыто тестами** (49 тестов, включая
 реальный TCP, снимок мира из 2000 объектов и сходимость 5 игроков). См.
 [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md) — что проверено, а что требует
 калибровки под вашу версию игры.
@@ -68,11 +68,12 @@ UE4SS, мод и мост с готовым сетевым рантаймом, �
    (или `python3 tools/install.py`). Скрипт скопирует мод и мост и включит мод.
 3. Запустите мост: `bridge\run_bridge.bat` (оставьте окно открытым).
 4. Запустите Supraland, загрузите сохранение и нажмите **F6** — откроется
-   **видимый интерфейс** (панель поверх игры): статус сессии, список игроков,
-   монеты, пинг и подсказки клавиш. Управление прямо из панели:
+   **видимый интерфейс** (текст поверх экрана): статус сессии, список игроков,
+   монеты, пинг и подсказки клавиш. Управление — клавишами (кликабельных кнопок
+   нет: UE4SS не поддерживает клики по виджетам из Lua):
    - Хост: **F7** (или `so.host` в консоли UE4SS)
    - Друг: **F8** (или `so.join <Radmin-IP-хоста>`)
-   - Ещё раз **F6** — скрыть панель.
+   - Ещё раз **F6** — скрыть интерфейс.
 5. Калибровка под вашу версию: `so.dumpactors`, `so.inspect <имя>`,
    `so.dumpplayer`, затем правьте `Scripts/game/bindings.lua`
    (см. [`docs/CALIBRATION.md`](docs/CALIBRATION.md)).
@@ -117,9 +118,11 @@ and no anti-cheat. This mod adds host-and-friends co-op:
   suppression (bandwidth savings) with a keyframe heartbeat; host-side intent
   validation + per-peer rate limiting.
 - **Chat, player list, status, ping, sync quality.**
-- **Visible in-game interface.** Press **F6** (or `so.menu`) for an on-screen UMG
-  panel: live session status, player list, coins, ping, and a controls reference.
-  Falls back to on-screen text automatically if UMG is unavailable on your build.
+- **Visible in-game interface.** Press **F6** (or `so.menu`) for an on-screen
+  display: live session status, player list, coins, ping, and a controls reference.
+  Defaults to reliable on-screen text (`config.ui.renderer="text"`); an optional
+  boxed UMG panel (`"umg"`) is available. Keyboard-driven (F6–F10) — UE4SS has no
+  per-widget mouse-click hooks from Lua.
 
 ### How it works (important)
 
@@ -130,7 +133,7 @@ The in-game mod reads/writes UE4 actors and exchanges state with the bridge over
 local file mailbox. **No C++ compilation is required** (the bridge runtime is
 built by a script or downloaded from Releases).
 
-The sync core is **fully tested** (48 tests, including real TCP, a 2000-object
+The sync core is **fully tested** (49 tests, including real TCP, a 2000-object
 world snapshot, and 5-player convergence). See [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md)
 for what is verified vs. what needs per-version calibration.
 
@@ -194,9 +197,9 @@ docs/                     setup, architecture, protocol, limitations
 
 ```bash
 make toolchain     # build local Lua 5.4 + LuaSocket (Linux/macOS)
-make test          # unit + loopback integration (44 tests)
+make test          # unit + loopback integration (45 tests)
 make test-tcp      # real TCP + companion bridge integration (4 tests)
-make test-all      # everything (48 tests)
+make test-all      # everything (49 tests)
 make sim           # headless 5-player co-op demo over real TCP
 make package       # build a release zip
 ```

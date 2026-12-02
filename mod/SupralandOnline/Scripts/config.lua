@@ -59,8 +59,13 @@ return {
 
   -- In-game interface (visible panel toggled with F6 / so.menu).
   ui = {
-    enabled = true,          -- build the UMG overlay panel
+    enabled = true,          -- enable the F6 interface
+    -- How to draw it. "text" = reliable on-screen text (PrintString), works on
+    -- every UE4SS build. "umg" = a constructed UMG panel; nicer, but on some
+    -- builds from-scratch TextBlocks render no text (empty FontObject). Use
+    -- "text" if the UMG panel shows up empty / as a blank box.
+    renderer = "text",
     refresh_interval = 0.5,  -- seconds between status refreshes while visible
-    show_on_start = false,   -- pop the panel open once you are in-world
+    show_on_start = false,   -- pop the interface open once you are in-world
   },
 }

@@ -1,8 +1,14 @@
--- Visible in-game interface: a UMG panel (title + live status + controls) that
--- toggles with F6 / so.menu. Built from engine UMG classes via StaticConstructObject
--- (the verified UE4SS pattern: UserWidget -> WidgetTree -> CanvasPanel -> Border ->
--- VerticalBox -> TextBlocks). If UMG construction is unavailable on a given build,
--- it falls back to on-screen text (PrintString) so the interface still works.
+-- Visible in-game interface (title + live status + controls), toggled with
+-- F6 / so.menu. Two renderers:
+--   * "text" (default): reliable on-screen text via KismetSystemLibrary
+--     PrintString. Works on every UE4SS build. The whole list is printed once
+--     per refresh (~1.5 s) so the screen holds ~one copy instead of stacking.
+--   * "umg": a constructed UMG panel (UserWidget -> WidgetTree -> CanvasPanel ->
+--     Border -> VerticalBox -> TextBlocks). Nicer, but from-scratch TextBlocks
+--     need a valid FontObject or they render no text; we load the engine Roboto
+--     font for that. If UMG can't be built it falls back to the text renderer.
+-- There are no clickable buttons: UE4SS has no per-widget Lua click delegate, so
+-- the interface is driven by the F6-F10 keys (listed in the display itself).
 --
 -- All game touches are guarded (pcall + IsValid) and run on the game thread.
 local UE = require("game.ue")
@@ -12,22 +18,49 @@ local HudModel = require("ui.hud_model")
 local Overlay = {}
 Overlay.__index = Overlay
 
+local TEXT_INTERVAL = 1.5   -- seconds between full text redraws (avoid stacking)
+local TEXT_DURATION = 1.8   -- on-screen lifetime of each text redraw
+
 local function find_class(path)
   local ok, c = pcall(function() return StaticFindObject(path) end)
   if ok and UE.is_valid(c) then return c end
   return nil
 end
 
+-- Load a valid engine font so from-scratch UMG TextBlocks actually render text
+-- (a null FontObject is the usual cause of an "empty" panel). Best-effort.
+local function load_engine_font()
+  local paths = {
+    "/Engine/EngineFonts/Roboto.Roboto",
+    "/Engine/EngineFonts/RobotoDistanceField.RobotoDistanceField",
+  }
+  for _, p in ipairs(paths) do
+    local ok, f = pcall(function() return StaticFindObject(p) end)
+    if ok and UE.is_valid(f) then return f end
+    if _G.LoadAsset then
+      local ok2, f2 = pcall(function() return LoadAsset(p) end)
+      if ok2 and UE.is_valid(f2) then return f2 end
+    end
+  end
+  return nil
+end
+
 function Overlay.new(controller, config)
+  config = config or {}
+  local renderer = (config.ui and config.ui.renderer) or config.renderer or "text"
+  if renderer ~= "umg" then renderer = "text" end
   return setmetatable({
     controller = controller,
-    config = config or {},
+    config = config,
+    renderer = renderer,
+    text_mode = (renderer == "text"),
     visible = false,
     built = false,
     failed = false,
     widget = nil,
     status_text = nil,
     _keep = {},                 -- root created UObjects against UE GC
+    _font = nil,                -- cached engine font for the UMG renderer
     last_refresh = 0,
     refresh_interval = 0.5,
   }, Overlay)
@@ -65,13 +98,19 @@ function Overlay:_text(parent, str, size, color)
   pcall(function()
     tb:SetColorAndOpacity({ SpecifiedColor = color or { R = 0.92, G = 0.96, B = 1, A = 1 }, ColorUseRule = 0 })
   end)
-  -- Set the font size two ways: a direct nested write, then the struct
-  -- round-trip (read-modify-write). Different UE4SS builds honor one or the
-  -- other; a 0-size font would make the text (and auto-sized panel) collapse.
+  -- A from-scratch TextBlock can have a null FontObject -> no text renders.
+  -- Load the engine font once and assign it, then set the size. Try a direct
+  -- nested write and the struct round-trip; different builds honor one or other.
+  if self._font == nil then self._font = load_engine_font() or false end
+  local font_obj = self._font or nil
   pcall(function() tb.Font.Size = size or 16 end)
   pcall(function()
     local font = tb.Font
-    if font then font.Size = size or 16; tb.Font = font end
+    if font then
+      if font_obj then font.FontObject = font_obj end
+      font.Size = size or 16
+      tb.Font = font
+    end
   end)
   pcall(function() parent:AddChildToVerticalBox(tb) end)
   return tb
@@ -147,12 +186,18 @@ function Overlay:show()
   self.visible = true
   if not UE.available() then return end
   UE.on_game_thread(function()
-    self:_build()
-    if self.widget and UE.is_valid(self.widget) then
-      pcall(function() self.widget:SetVisibility(0) end)
+    if self.renderer == "umg" then
+      self:_build()
+      if self.widget and UE.is_valid(self.widget) then
+        pcall(function() self.widget:SetVisibility(0) end)
+      end
+      if self.failed then self.text_mode = true end   -- UMG unavailable -> text
+    else
+      self.text_mode = true
     end
     self:_refresh_now()
   end)
+  Log.info("interface renderer: " .. (self.text_mode and "on-screen text" or "UMG panel"))
 end
 
 function Overlay:hide()
@@ -169,24 +214,25 @@ end
 -- ---- refresh ----
 function Overlay:_refresh_now()
   local state = self:_state()
-  if self.built and self.status_text and UE.is_valid(self.status_text) then
+  if not self.text_mode and self.built and self.status_text and UE.is_valid(self.status_text) then
     local txt = table.concat(HudModel.status_lines(state), "\n")
     pcall(function() self.status_text:SetText(FText(txt)) end)
-  elseif self.failed then
-    -- Fallback: draw the interface as on-screen text.
-    local ks = UE.kismet_system()
-    local pc = UE.player_controller()
-    if ks and pc then
-      local lines = { HudModel.compact(state) }
-      for _, l in ipairs(HudModel.status_lines(state)) do lines[#lines + 1] = l end
-      for _, l in ipairs(HudModel.help_lines(self.config)) do lines[#lines + 1] = l end
-      for i, l in ipairs(lines) do
-        pcall(function()
-          ks:PrintString(pc, l, true, false, { R = 0.4, G = 0.85, B = 1.0, A = 1.0 }, 1.2)
-        end)
-        if i > 24 then break end
-      end
-    end
+    return
+  end
+  -- Reliable on-screen text (default renderer, or UMG fallback). Print the whole
+  -- list once per refresh so the screen holds ~one copy: PrintString has no key
+  -- in UE4.26 and would otherwise stack a fresh copy on every call.
+  local ks = UE.kismet_system()
+  local pc = UE.player_controller()
+  if not (ks and pc) then return end
+  local lines = { "== SUPRALAND ONLINE ==", HudModel.compact(state) }
+  for _, l in ipairs(HudModel.status_lines(state)) do lines[#lines + 1] = l end
+  for _, l in ipairs(HudModel.help_lines(self.config)) do lines[#lines + 1] = l end
+  for i, l in ipairs(lines) do
+    pcall(function()
+      ks:PrintString(pc, l, true, false, { R = 0.4, G = 0.85, B = 1.0, A = 1.0 }, TEXT_DURATION)
+    end)
+    if i > 26 then break end
   end
 end
 
@@ -194,7 +240,8 @@ end
 function Overlay:refresh(now)
   if not self.visible then return end
   now = now or os.clock()
-  if now - self.last_refresh < self.refresh_interval then return end
+  local interval = self.text_mode and TEXT_INTERVAL or self.refresh_interval
+  if now - self.last_refresh < interval then return end
   self.last_refresh = now
   if not UE.available() then return end
   UE.on_game_thread(function() self:_refresh_now() end)
@@ -211,7 +258,10 @@ function Overlay:destroy()
   self.widget = nil
   self.status_text = nil
   self._keep = {}
+  self._font = nil
   self.built = false
+  self.failed = false
+  self.text_mode = (self.renderer == "text")
   self.visible = false
 end
 

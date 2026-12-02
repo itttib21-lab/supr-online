@@ -136,9 +136,11 @@ class/property names vary. See [CALIBRATION.md](CALIBRATION.md):
 | Bridge: "LuaSocket not found" | Build/download the runtime (step 2). |
 | Friend can't connect | Same Radmin network? Correct `26.x.x.x` IP? Allow the bridge through Windows Firewall (see RADMIN_SETUP). |
 | No console | `ConsoleEnabled=1`, `GuiConsoleEnabled=1` in `UE4SS-settings.ini`. |
-| `so.*` commands / F6–F10 do nothing | Use mod **0.4.2+** (0.4.0 had a console-command bug — re-run the installer, it auto-removes the old version). Be **in-world** (load a save) with the game window focused. In the UE4SS console both `so.host` and `so host` work. Check `UE4SS.log` for `commands + keybinds registered`. |
-| F6 panel is a tiny black square in the corner | Fixed in **0.4.2** (the canvas slot now auto-sizes to its content). Re-run the installer to update. |
-| F6 panel doesn't appear | Be in-world (load a save). Check `UE4SS.log` for "overlay panel constructed"; if it says "using on-screen text fallback", the status draws as screen text instead. Set `config.ui.show_on_start=true` to auto-open. |
+| `so.*` commands / F6–F10 do nothing | Use mod **0.4.3+** (0.4.0 had a console-command bug — re-run the installer, it auto-removes the old version). Be **in-world** (load a save) with the game window focused. In the UE4SS console both `so.host` and `so host` work. Check `UE4SS.log` for `commands + keybinds registered`. |
+| F6 shows a tiny/blank box, no text | Update to **0.4.3+**: the interface now defaults to reliable on-screen text (`config.ui.renderer="text"`), so status + controls always show. The old UMG panel could render empty on some builds. |
+| No buttons in the F6 interface | By design — UE4SS can't wire per-widget mouse clicks from Lua, so the interface is **keyboard-driven**: F6 toggle, F7 host, F8 join, F9 leave, F10 status (also listed on screen). |
+| Prefer the boxed UMG panel | Set `config.ui.renderer="umg"` in `Scripts/config.lua`. 0.4.3 loads the engine font so its text renders; if it still looks empty, switch back to `"text"`. |
+| F6 interface doesn't appear | Be in-world (load a save). Check `UE4SS.log` for `interface renderer:`. Set `config.ui.show_on_start=true` to auto-open. |
 | World objects don't sync | Calibrate `bindings.lua` (CALIBRATION.md). |
 | Avatars invisible | Some builds restrict spawning; set `spawn_avatars=false` or see LIMITATIONS.md. |
 | Mod not loaded | Check `mods.txt` has `SupralandOnline : 1` and `enabled.txt` exists. |

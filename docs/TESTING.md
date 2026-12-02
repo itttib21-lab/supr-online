@@ -7,9 +7,9 @@ LuaSocket toolchain is built into `.toolchain/` (git-ignored).
 
 ```bash
 make toolchain     # build Lua 5.4 + LuaSocket (Linux/macOS; needs gcc, make, curl)
-make test          # unit + loopback integration  (44 tests)
+make test          # unit + loopback integration  (45 tests)
 make test-tcp      # real TCP + companion bridge   (4 tests)
-make test-all      # everything                    (48 tests)
+make test-all      # everything                    (49 tests)
 make sim           # scripted 5-player co-op demo over real TCP
 ```
 
